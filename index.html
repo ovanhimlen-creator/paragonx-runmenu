@@ -156,10 +156,14 @@
         <div style="font-weight:700;margin-bottom:6px">マシンとつなぐ</div>
         <div class="muted">マシンの電源を入れ、コンソールの［Bluetoothボタン］を長押しして「dISC」(アイコン点滅)にしてから押してください。fitDisplayや心拍計とつながっていたら先に切ります。</div>
         <div class="row" style="margin-top:10px">
-          <button class="primary grow" onclick="connect()">マシンにつなぐ</button>
+          <button class="primary grow" onclick="connect(false)">マシンにつなぐ</button>
           <button onclick="disconnect()">切る</button>
         </div>
         <div id="capText" class="muted" style="margin-top:10px"></div>
+        <div class="row" style="margin-top:10px">
+          <button class="small grow" onclick="connect(true)">見つからない時: 全部の機器から選ぶ</button>
+          <button class="small" onclick="copyLog()">記録をコピー</button>
+        </div>
       </div>
       <div class="card">
         <div style="font-weight:700;margin-bottom:6px">安全</div>
@@ -209,7 +213,8 @@
     <button style="width:100%" onclick="exportAll()">記録とメニューを書き出す(JSON)</button>
     <div class="muted" style="margin:6px 4px">書き出したファイルは、後でムニンなど別の仕組みに読ませるための物です。</div>
     <h2>つなぎの記録</h2>
-    <div class="card"><div id="bleLog" class="log"></div></div>
+    <div class="card"><div id="bleLog" class="log"></div>
+      <button class="small" style="margin-top:8px" onclick="copyLog()">記録をコピー(Claudeに貼る用)</button></div>
   </section>
 </main>
 
@@ -480,22 +485,37 @@ function setPill() {
   else { p.textContent = "未接続"; p.classList.remove("ok"); }
 }
 
-async function connect() {
+// 読みに行ってよいサービス(Web Bluetooth は、ここに書いた物しか中を見せない)
+const DIS = 0x180a, BATT = 0x180f;
+const SERVICE_NAMES = { 0x1826:"FTMS(フィットネス機器)", 0x180d:"心拍", 0x180a:"機器の情報", 0x180f:"電池" };
+
+async function connect(all) {
   if (!navigator.bluetooth) {
     alert("このブラウザはBluetoothが使えません。iPhoneでは「Bluefy」アプリでこのページを開いてください。");
     return;
   }
   try {
-    blog("マシンを探しています…");
-    const dev = await navigator.bluetooth.requestDevice({
-      filters: [{ services:[FTMS] }, { namePrefix:"Paragon" }, { namePrefix:"PARAGON" }],
-      optionalServices: [FTMS, HRS],
-    });
+    blog(all ? "近くの全部の機器から選びます…" : "マシンを探しています…");
+    // 説明書の接続画面の絵には「TH33x」らしき名前が写っていた。Paragon で出ない時に備えて TH も入れる
+    const opts = all
+      ? { acceptAllDevices:true, optionalServices:[FTMS, HRS, DIS, BATT] }
+      : { filters:[{ services:[FTMS] }, { namePrefix:"Paragon" }, { namePrefix:"PARAGON" }, { namePrefix:"TH" }],
+          optionalServices:[FTMS, HRS, DIS, BATT] };
+    const dev = await navigator.bluetooth.requestDevice(opts);
     ble.dev = dev;
     dev.addEventListener("gattserverdisconnected", onDisconnected);
     blog(`見つけた: ${dev.name || "(名前なし)"}`);
     const gatt = await dev.gatt.connect();
-    const svc = await gatt.getPrimaryService(FTMS);
+    blog("つながった。中身を読みます");
+    await readDeviceInfo(gatt);
+    let svc;
+    try { svc = await gatt.getPrimaryService(FTMS); }
+    catch (e) {
+      const list = await gatt.getPrimaryServices().catch(() => []);
+      const names = list.map(s => SERVICE_NAMES[parseInt(s.uuid.slice(4, 8), 16)] || s.uuid).join("・") || "なし";
+      blog(`FTMSが無い。見えたサービス: ${names}`);
+      throw new Error("この機器はFTMS(フィットネス機器の標準の話し方)を持っていません。選んだ機器が違うか、マシンが独自の話し方をしています");
+    }
 
     // できる事を読む
     try {
@@ -519,8 +539,15 @@ async function connect() {
       ble.cp = await svc.getCharacteristic(0x2ad9);
       ble.cp.addEventListener("characteristicvaluechanged", e => {
         const v = e.target.value;
-        const res = { 1:"成功", 2:"未対応", 3:"値が不正", 4:"失敗", 5:"操作権なし" }[v.getUint8(2)] || v.getUint8(2);
-        blog(`マシンの返事: 指示0x${v.getUint8(1).toString(16)} → ${res}`);
+        const code = v.getUint8(2);
+        const res = { 1:"成功", 2:"未対応", 3:"値が不正", 4:"失敗", 5:"操作権なし" }[code] || code;
+        const op = { 0:"操作権", 2:"速度", 3:"傾斜", 7:"開始", 8:"停止/一時停止" }[v.getUint8(1)] || "0x" + v.getUint8(1).toString(16);
+        blog(`マシンの返事: ${op} → ${res}`);
+        // 断られたら隠さず走る画面に出す(「動いているはず」と思わせない)
+        if (code !== 1 && run && !run.done) {
+          $("modeText").innerHTML = `<span style="color:var(--warn)">マシンが「${op}」の指示を断りました(${res})。マシンのボタンで合わせてください。</span>`;
+          speak(`マシンが${op}の指示を受け付けませんでした`);
+        }
       });
       await ble.cp.startNotifications();
     } catch (e) { ble.cp = null; ble.canSpeed = ble.canIncl = false; blog("指示の口が無い: " + e.message); }
@@ -534,6 +561,30 @@ async function connect() {
     $("capText").textContent = "つなげませんでした: " + e.message;
   }
 }
+async function readDeviceInfo(gatt) {
+  try {
+    const dis = await gatt.getPrimaryService(DIS);
+    const dec = new TextDecoder();
+    const parts = [];
+    for (const [uuid, label] of [[0x2a29, "作った所"], [0x2a24, "型番"], [0x2a26, "ファーム"], [0x2a27, "基板"]]) {
+      try { parts.push(`${label}=${dec.decode(await (await dis.getCharacteristic(uuid)).readValue()).trim()}`); } catch (e) {}
+    }
+    if (parts.length) blog("機器の情報: " + parts.join(" "));
+  } catch (e) { blog("機器の情報は読めない(無くても困らない)"); }
+}
+
+async function copyLog() {
+  const text = "【ランメニューのつなぎの記録】\n" + $("bleLog").textContent.split("\n").reverse().join("\n")
+    + `\n(アプリ ${location.href.split("#")[0]} / ${navigator.userAgent})`;
+  try { await navigator.clipboard.writeText(text); alert("コピーしました。Claudeに貼ってください。"); }
+  catch (e) {
+    const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta);
+    ta.select(); try { document.execCommand("copy"); alert("コピーしました。Claudeに貼ってください。"); }
+    catch (e2) { alert("コピーできませんでした。記録の画面を長押しして選んでください。"); }
+    ta.remove();
+  }
+}
+
 function disconnect() { if (ble.dev && ble.dev.gatt.connected) ble.dev.gatt.disconnect(); }
 function onDisconnected() {
   ble.ready = false; ble.cp = null; setPill(); blog("切れました");
@@ -558,12 +609,18 @@ function parseTreadmill(v) {
   if (run && !run.done) drawGauges();
 }
 
-async function cpWrite(bytes, what) {
-  if (!ble.cp) return false;
-  try {
-    await ble.cp.writeValueWithResponse(new Uint8Array(bytes));
-    return true;
-  } catch (e) { blog(`${what} を送れなかった: ${e.message}`); return false; }
+// Bluetoothの書き込みは重なると失敗する(「次の段へ」の連打など)。1つずつ順番に送る
+let cpQueue = Promise.resolve();
+function cpWrite(bytes, what) {
+  const job = cpQueue.then(async () => {
+    if (!ble.cp) return false;
+    try {
+      await ble.cp.writeValueWithResponse(new Uint8Array(bytes));
+      return true;
+    } catch (e) { blog(`${what} を送れなかった: ${e.message}`); return false; }
+  });
+  cpQueue = job.catch(() => false);
+  return job;
 }
 const cmd = {
   take:  () => cpWrite([0x00], "操作権の取得"),
@@ -709,7 +766,8 @@ function skipStep() {
 async function stopRun(ask) {
   if (!run || run.done) return;
   // 止める時は先にマシンへ停止を送る(聞き返すのはその後)
-  if (run.ctl) { await cmd.incl(0).catch(() => {}); await cmd.stop(); }
+  // 止めるのが先。傾斜を0に戻すのはその後(断られてもかまわない)
+  if (run.ctl) { await cmd.stop(); if (ble.canIncl) await cmd.incl(0); }
   run.pausedAt = run.pausedAt || Date.now();
   speak("止めました");
   finishRun(true);
@@ -718,7 +776,7 @@ async function stopRun(ask) {
 async function finishRun(stopped) {
   if (run.done) return;
   run.done = true; clearInterval(tick);
-  if (run.ctl && !stopped) { await cmd.incl(0); await cmd.stop(); }
+  if (run.ctl && !stopped) { if (ble.canIncl) await cmd.incl(0); await cmd.stop(); }
   if (!stopped) speak("おつかれさまでした。メニュー完了です");
   // 止めた時の一時停止中の分も、走った時間から外す
   const pausedNow = run.pausedAt ? Date.now() - run.pausedAt : 0;

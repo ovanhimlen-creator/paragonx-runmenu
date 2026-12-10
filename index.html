@@ -5,6 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#111418">
+<meta name="apple-mobile-web-app-title" content="ランメニュー">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
 <title>ランメニュー PARAGON X</title>
 <style>
   :root {
@@ -35,6 +40,11 @@
   nav button { flex:1; border:0; border-radius:0; background:none; padding:14px 0 12px; color:var(--sub); font-size:15px; }
   nav button.on { color:var(--text); font-weight:700; box-shadow:inset 0 3px 0 var(--accent); }
   .hidden { display:none !important; }
+
+  /* iPad・横向き: 中身は読みやすい幅で真ん中に。走る画面は大きく */
+  header, main { max-width:760px; margin-left:auto; margin-right:auto; }
+  nav { justify-content:center; }
+  nav button { max-width:253px; }
 
   /* メニュー一覧 */
   .prog { display:flex; align-items:center; gap:10px; }
@@ -80,6 +90,14 @@
   table { width:100%; border-collapse:collapse; font-size:15px; }
   td,th { padding:8px 4px; border-bottom:1px solid var(--line); text-align:left; }
   th { color:var(--sub); font-weight:600; font-size:13px; }
+  @media (min-width:700px) {
+    body { font-size:19px; }
+    .big .timer { font-size:96px; }
+    .big .label { font-size:34px; }
+    .gauges { grid-template-columns:repeat(4,1fr); }
+    .gauge .v { font-size:42px; }
+    #progList { display:grid; grid-template-columns:1fr 1fr; gap:0 12px; }
+  }
 </style>
 </head>
 <body>
@@ -120,6 +138,9 @@
   <!-- ===== 走る ===== -->
   <section id="tab-run" class="hidden">
     <div id="runIdle">
+      <div id="noBleHint" class="card hidden">
+        <div class="notice">このブラウザ(Safariなど)ではBluetoothが使えません。マシンを自動で動かすには、<b>Bluefy</b>アプリでこのページを開いてください。ここでもメニュー作りと、時計と声の案内で走ることはできます。</div>
+      </div>
       <div class="card">
         <div style="font-weight:700;margin-bottom:6px">マシンとつなぐ</div>
         <div class="muted">マシンの電源を入れ、コンソールの［Bluetoothボタン］を長押しして「dISC」(アイコン点滅)にしてから押してください。fitDisplayや心拍計とつながっていたら先に切ります。</div>
@@ -653,6 +674,11 @@ async function exportAll() {
 
 renderList();
 setPill();
+if (!navigator.bluetooth) $("noBleHint").classList.remove("hidden");
+// 電波が無くても開けるように、アプリの部品を端末に覚えさせる(使えない環境では何もしない)
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
 </script>
 </body>
 </html>

@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#111418">
+<title>ランメニュー PARAGON X</title>
+<style>
+  :root {
+    --bg:#111418; --card:#1b2027; --line:#2c333d; --text:#eef1f4; --sub:#9aa5b1;
+    --run:#ff7a45; --walk:#3fb68b; --accent:#4c9aff; --stop:#e5484d; --warn:#f5a524;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--text);
+    font-family:-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif; font-size:17px;
+    padding-bottom:calc(76px + env(safe-area-inset-bottom)); }
+  header { padding:calc(12px + env(safe-area-inset-top)) 16px 8px; display:flex; align-items:center; gap:10px; }
+  header h1 { font-size:19px; margin:0; flex:1; }
+  .pill { font-size:13px; padding:4px 10px; border-radius:99px; background:var(--card); color:var(--sub); border:1px solid var(--line); }
+  .pill.ok { color:#0b0; border-color:#2b5; color:#7ee2a8; }
+  main { padding:0 14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin:10px 0; }
+  h2 { font-size:16px; color:var(--sub); font-weight:600; margin:18px 4px 6px; }
+  button { font:inherit; color:var(--text); background:#262d36; border:1px solid var(--line); border-radius:12px; padding:12px 14px; }
+  button:active { transform:scale(.97); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:700; }
+  button.danger { background:var(--stop); border-color:var(--stop); color:#fff; font-weight:700; }
+  button.small { padding:6px 10px; font-size:14px; border-radius:9px; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .grow { flex:1; }
+  input[type=text] { font:inherit; color:var(--text); background:#0e1115; border:1px solid var(--line); border-radius:10px; padding:10px; width:100%; }
+  nav { position:fixed; bottom:0; left:0; right:0; display:flex; background:#0c0f12; border-top:1px solid var(--line);
+    padding-bottom:env(safe-area-inset-bottom); z-index:5; }
+  nav button { flex:1; border:0; border-radius:0; background:none; padding:14px 0 12px; color:var(--sub); font-size:15px; }
+  nav button.on { color:var(--text); font-weight:700; box-shadow:inset 0 3px 0 var(--accent); }
+  .hidden { display:none !important; }
+
+  /* メニュー一覧 */
+  .prog { display:flex; align-items:center; gap:10px; }
+  .prog .name { font-weight:700; }
+  .prog .meta { font-size:14px; color:var(--sub); }
+  .bar { display:flex; height:22px; border-radius:6px; overflow:hidden; margin-top:8px; gap:1px; }
+  .bar div { height:100%; }
+
+  /* 段の編集 */
+  .step { border-left:6px solid var(--walk); }
+  .step.run { border-left-color:var(--run); }
+  .step .head { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+  .step .no { color:var(--sub); font-size:14px; width:22px; }
+  .kind { display:flex; border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  .kind button { border:0; border-radius:0; padding:7px 12px; font-size:15px; background:none; color:var(--sub); }
+  .kind button.on.walk { background:var(--walk); color:#fff; }
+  .kind button.on.run { background:var(--run); color:#fff; }
+  .nums { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .num { background:#0e1115; border:1px solid var(--line); border-radius:10px; padding:6px; text-align:center; }
+  .num label { display:block; font-size:12px; color:var(--sub); }
+  .num .v { font-size:22px; font-weight:700; margin:2px 0; font-variant-numeric:tabular-nums; }
+  .num .pm { display:flex; gap:6px; }
+  .num .pm button { flex:1; padding:6px 0; font-size:18px; border-radius:8px; }
+  .tools { display:flex; gap:6px; margin-top:8px; justify-content:flex-end; }
+
+  /* 走る画面 */
+  .big { text-align:center; }
+  .big .label { font-size:26px; font-weight:800; }
+  .big .timer { font-size:64px; font-weight:800; font-variant-numeric:tabular-nums; line-height:1.1; }
+  .gauges { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .gauge { background:#0e1115; border:1px solid var(--line); border-radius:12px; padding:10px; text-align:center; }
+  .gauge .t { font-size:13px; color:var(--sub); }
+  .gauge .v { font-size:34px; font-weight:800; font-variant-numeric:tabular-nums; }
+  .gauge .s { font-size:13px; color:var(--sub); }
+  .next { color:var(--sub); text-align:center; margin-top:8px; }
+  .progress { height:8px; background:#0e1115; border-radius:4px; overflow:hidden; margin:10px 0 4px; }
+  .progress div { height:100%; background:var(--accent); width:0; }
+  .ctrl { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+  .ctrl .danger { grid-column:1 / -1; font-size:24px; padding:20px; }
+  .notice { font-size:14px; color:var(--warn); line-height:1.5; }
+  .muted { color:var(--sub); font-size:14px; line-height:1.6; }
+  .log { font-size:12px; color:var(--sub); white-space:pre-wrap; max-height:140px; overflow:auto; font-family:ui-monospace,monospace; }
+  table { width:100%; border-collapse:collapse; font-size:15px; }
+  td,th { padding:8px 4px; border-bottom:1px solid var(--line); text-align:left; }
+  th { color:var(--sub); font-weight:600; font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ランメニュー</h1>
+  <span id="connPill" class="pill">未接続</span>
+</header>
+
+<main>
+  <!-- ===== メニュー ===== -->
+  <section id="tab-menu">
+    <div id="listView">
+      <h2>メニュー</h2>
+      <div id="progList"></div>
+      <button class="primary" style="width:100%;margin-top:6px" onclick="newProgram()">＋ 新しいメニューを作る</button>
+    </div>
+
+    <div id="editView" class="hidden">
+      <div class="row" style="margin-top:10px">
+        <button class="small" onclick="closeEditor()">← 戻る</button>
+        <div class="grow"></div>
+        <button class="small" onclick="deleteProgram()">消す</button>
+      </div>
+      <div class="card">
+        <input id="progName" type="text" placeholder="メニューの名前" oninput="cur.name=this.value;save()">
+        <div id="editSummary" class="muted" style="margin-top:8px"></div>
+        <div id="editBar" class="bar"></div>
+      </div>
+      <div id="steps"></div>
+      <div class="row">
+        <button class="grow" onclick="addStep('walk')">＋ 歩く</button>
+        <button class="grow" onclick="addStep('run')">＋ 走る</button>
+      </div>
+      <button class="primary" style="width:100%;margin-top:12px" onclick="startRun(cur.id)">▶ このメニューで走る</button>
+    </div>
+  </section>
+
+  <!-- ===== 走る ===== -->
+  <section id="tab-run" class="hidden">
+    <div id="runIdle">
+      <div class="card">
+        <div style="font-weight:700;margin-bottom:6px">マシンとつなぐ</div>
+        <div class="muted">マシンの電源を入れ、コンソールの［Bluetoothボタン］を長押しして「dISC」(アイコン点滅)にしてから押してください。fitDisplayや心拍計とつながっていたら先に切ります。</div>
+        <div class="row" style="margin-top:10px">
+          <button class="primary grow" onclick="connect()">マシンにつなぐ</button>
+          <button onclick="disconnect()">切る</button>
+        </div>
+        <div id="capText" class="muted" style="margin-top:10px"></div>
+      </div>
+      <div class="card">
+        <div style="font-weight:700;margin-bottom:6px">安全</div>
+        <div class="notice">走る前に必ず安全キーを服に留めてください。アプリが止まっても、マシンの安全キーとSTOPが一番強い止め方です。</div>
+        <div class="row" style="margin-top:10px">
+          <span class="grow">速度の上限</span>
+          <button class="small" onclick="setLimit(-0.5)">−</button>
+          <b id="limitV" style="width:90px;text-align:center"></b>
+          <button class="small" onclick="setLimit(0.5)">＋</button>
+        </div>
+        <div class="muted">この速度を超える段は、上限の速さで走ります。</div>
+      </div>
+      <div class="card muted">
+        メニュー画面で「このメニューで走る」を押すと始まります。つながっていない時は、時計と声だけの「試し走り」になります。
+      </div>
+    </div>
+
+    <div id="runActive" class="hidden">
+      <div class="card big">
+        <div id="rStepNo" class="muted"></div>
+        <div id="rLabel" class="label"></div>
+        <div id="rTimer" class="timer">0:00</div>
+        <div id="rTarget" class="muted"></div>
+        <div class="progress"><div id="rProg"></div></div>
+        <div id="rTotal" class="muted"></div>
+        <div id="rNext" class="next"></div>
+      </div>
+      <div class="gauges">
+        <div class="gauge"><div class="t">速度</div><div class="v" id="gSpeed">–</div><div class="s">km/h</div></div>
+        <div class="gauge"><div class="t">傾斜</div><div class="v" id="gIncl">–</div><div class="s">%</div></div>
+        <div class="gauge"><div class="t">距離</div><div class="v" id="gDist">–</div><div class="s">km</div></div>
+        <div class="gauge"><div class="t">心拍</div><div class="v" id="gHR">–</div><div class="s">拍/分</div></div>
+      </div>
+      <div class="ctrl">
+        <button id="pauseBtn" onclick="togglePause()">一時停止</button>
+        <button onclick="skipStep()">次の段へ ⏭</button>
+        <button class="danger" onclick="stopRun(true)">■ 止める</button>
+      </div>
+      <div id="modeText" class="muted" style="margin-top:8px;text-align:center"></div>
+    </div>
+  </section>
+
+  <!-- ===== 記録 ===== -->
+  <section id="tab-log" class="hidden">
+    <h2>走った記録</h2>
+    <div class="card"><table><thead><tr><th>日時</th><th>メニュー</th><th>時間</th><th>距離</th></tr></thead><tbody id="histBody"></tbody></table></div>
+    <button style="width:100%" onclick="exportAll()">記録とメニューを書き出す(JSON)</button>
+    <div class="muted" style="margin:6px 4px">書き出したファイルは、後でムニンなど別の仕組みに読ませるための物です。</div>
+    <h2>つなぎの記録</h2>
+    <div class="card"><div id="bleLog" class="log"></div></div>
+  </section>
+</main>
+
+<nav>
+  <button id="nav-menu" class="on" onclick="showTab('menu')">メニュー</button>
+  <button id="nav-run" onclick="showTab('run')">走る</button>
+  <button id="nav-log" onclick="showTab('log')">記録</button>
+</nav>
+
+<script>
+"use strict";
+// ============================================================
+// 保存(この携帯の中だけ)
+// ============================================================
+const KEY = "paragonx_runmenu_v1";
+const LIMIT_MIN = 1, LIMIT_MAX = 20;           // 説明書: 速度 0.8〜20km/h
+const INCL_MAX = 15;                           // 説明書: 傾斜 0〜15%
+let db = load();
+let cur = null;                                // 編集中のメニュー
+
+function load() {
+  try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.programs) return d; } catch (e) {}
+  return {
+    limit: 12,
+    history: [],
+    programs: [{
+      id: uid(), name: "走って歩く(見本)",
+      steps: [
+        { kind:"walk", min:5,  speed:4.0, incl:0 },
+        { kind:"run",  min:10, speed:8.0, incl:0 },
+        { kind:"walk", min:3,  speed:4.5, incl:0 },
+        { kind:"run",  min:5,  speed:8.0, incl:5 },
+        { kind:"walk", min:5,  speed:4.0, incl:0 },
+      ],
+    }],
+  };
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(db)); }
+function uid() { return Math.random().toString(36).slice(2, 10); }
+
+// ============================================================
+// 表示の助け
+// ============================================================
+const $ = (id) => document.getElementById(id);
+const KIND = { walk:"歩く", run:"走る" };
+function fmtTime(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0");
+}
+function fmtMin(min) { return (min % 1 ? min.toFixed(1) : min) + "分"; }
+function totalMin(p) { return p.steps.reduce((a, s) => a + s.min, 0); }
+function estKm(p) { return p.steps.reduce((a, s) => a + Math.min(s.speed, db.limit) * s.min / 60, 0); }
+function stepColor(s) {
+  // 傾斜が高いほど濃く
+  const base = s.kind === "run" ? [255,122,69] : [63,182,139];
+  const k = 1 - Math.min(s.incl, INCL_MAX) / INCL_MAX * 0.45;
+  return `rgb(${base.map(v => Math.round(v * k)).join(",")})`;
+}
+function barHTML(p) {
+  const t = totalMin(p) || 1;
+  return p.steps.map(s => `<div style="flex:${s.min / t};background:${stepColor(s)}" title="${KIND[s.kind]}"></div>`).join("");
+}
+
+function showTab(name) {
+  for (const t of ["menu", "run", "log"]) {
+    $("tab-" + t).classList.toggle("hidden", t !== name);
+    $("nav-" + t).classList.toggle("on", t === name);
+  }
+  if (name === "menu") renderList();
+  if (name === "log") renderLog();
+  if (name === "run") $("limitV").textContent = db.limit.toFixed(1) + " km/h";
+}
+
+// ============================================================
+// メニュー一覧と編集
+// ============================================================
+function renderList() {
+  $("listView").classList.remove("hidden");
+  $("editView").classList.add("hidden");
+  $("progList").innerHTML = db.programs.map(p => `
+    <div class="card">
+      <div class="prog">
+        <div class="grow" onclick="openEditor('${p.id}')">
+          <div class="name">${esc(p.name)}</div>
+          <div class="meta">${p.steps.length}段・${fmtMin(totalMin(p))}・約${estKm(p).toFixed(1)}km</div>
+        </div>
+        <button class="small" onclick="copyProgram('${p.id}')">複製</button>
+        <button class="small primary" onclick="startRun('${p.id}')">▶</button>
+      </div>
+      <div class="bar" onclick="openEditor('${p.id}')">${barHTML(p)}</div>
+    </div>`).join("") || `<div class="muted">メニューがありません。</div>`;
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c])); }
+
+function newProgram() {
+  const p = { id: uid(), name: "新しいメニュー", steps: [{ kind:"walk", min:5, speed:4.0, incl:0 }] };
+  db.programs.push(p); save(); openEditor(p.id);
+}
+function copyProgram(id) {
+  const p = db.programs.find(x => x.id === id);
+  const c = JSON.parse(JSON.stringify(p)); c.id = uid(); c.name = p.name + " のコピー";
+  db.programs.push(c); save(); renderList();
+}
+function deleteProgram() {
+  if (!confirm(`「${cur.name}」を消しますか？`)) return;
+  db.programs = db.programs.filter(p => p.id !== cur.id); save(); closeEditor();
+}
+function openEditor(id) {
+  cur = db.programs.find(p => p.id === id);
+  $("listView").classList.add("hidden");
+  $("editView").classList.remove("hidden");
+  $("progName").value = cur.name;
+  renderSteps();
+}
+function closeEditor() { cur = null; renderList(); }
+
+function renderSteps() {
+  $("editSummary").textContent = `${cur.steps.length}段・合計${fmtMin(totalMin(cur))}・約${estKm(cur).toFixed(1)}km`;
+  $("editBar").innerHTML = barHTML(cur);
+  $("steps").innerHTML = cur.steps.map((s, i) => `
+    <div class="card step ${s.kind}">
+      <div class="head">
+        <span class="no">${i + 1}</span>
+        <div class="kind">
+          <button class="walk ${s.kind === "walk" ? "on" : ""}" onclick="setKind(${i},'walk')">歩く</button>
+          <button class="run ${s.kind === "run" ? "on" : ""}" onclick="setKind(${i},'run')">走る</button>
+        </div>
+        <div class="grow"></div>
+      </div>
+      <div class="nums">
+        ${numBox(i, "min", "時間(分)", s.min % 1 ? s.min.toFixed(1) : s.min)}
+        ${numBox(i, "speed", "速度 km/h", s.speed.toFixed(1))}
+        ${numBox(i, "incl", "傾斜 %", s.incl)}
+      </div>
+      <div class="tools">
+        <button class="small" onclick="moveStep(${i},-1)">↑</button>
+        <button class="small" onclick="moveStep(${i},1)">↓</button>
+        <button class="small" onclick="dupStep(${i})">複製</button>
+        <button class="small" onclick="delStep(${i})">消す</button>
+      </div>
+    </div>`).join("");
+}
+function numBox(i, key, label, v) {
+  return `<div class="num"><label>${label}</label><div class="v">${v}</div>
+    <div class="pm"><button onclick="bump(${i},'${key}',-1)">−</button><button onclick="bump(${i},'${key}',1)">＋</button></div></div>`;
+}
+// 刻み: 時間0.5分、速度0.5km/h(歩く時は0.1刻みも欲しいが、まずは押す回数を減らす)、傾斜1%
+const STEP = { min:0.5, speed:0.5, incl:1 };
+const RANGE = { min:[0.5, 120], speed:[1, 20], incl:[0, INCL_MAX] };
+function bump(i, key, dir) {
+  const s = cur.steps[i];
+  let v = Math.round((s[key] + dir * STEP[key]) * 10) / 10;
+  v = Math.min(RANGE[key][1], Math.max(RANGE[key][0], v));
+  s[key] = v; save(); renderSteps();
+}
+function setKind(i, k) {
+  const s = cur.steps[i]; s.kind = k;
+  // 種類を変えた時だけ、よくある速さに寄せる(後から自由に変えられる)
+  if (k === "run" && s.speed < 6) s.speed = 8;
+  if (k === "walk" && s.speed > 6) s.speed = 4;
+  save(); renderSteps();
+}
+function addStep(k) {
+  const last = cur.steps[cur.steps.length - 1];
+  cur.steps.push({ kind:k, min: k === "run" ? 5 : 3, speed: k === "run" ? 8 : 4, incl: last ? last.incl : 0 });
+  save(); renderSteps();
+}
+function dupStep(i) { cur.steps.splice(i + 1, 0, { ...cur.steps[i] }); save(); renderSteps(); }
+function delStep(i) { if (cur.steps.length <= 1) return; cur.steps.splice(i, 1); save(); renderSteps(); }
+function moveStep(i, d) {
+  const j = i + d; if (j < 0 || j >= cur.steps.length) return;
+  [cur.steps[i], cur.steps[j]] = [cur.steps[j], cur.steps[i]]; save(); renderSteps();
+}
+function setLimit(d) {
+  db.limit = Math.min(LIMIT_MAX, Math.max(LIMIT_MIN, Math.round((db.limit + d) * 10) / 10));
+  save(); $("limitV").textContent = db.limit.toFixed(1) + " km/h";
+}
+
+// ============================================================
+// Bluetooth(FTMS: フィットネス機器の標準規格)
+//   0x1826 サービス / 0x2ACC できる事 / 0x2ACD 走行中の数値 / 0x2AD9 指示の口
+// ============================================================
+const FTMS = 0x1826, HRS = 0x180d;
+const ble = { dev:null, cp:null, canSpeed:false, canIncl:false, data:{}, ready:false };
+
+function blog(s) {
+  const t = new Date().toLocaleTimeString("ja-JP");
+  const el = $("bleLog"); el.textContent = `${t} ${s}\n` + el.textContent;
+}
+function setPill() {
+  const p = $("connPill");
+  if (ble.ready) { p.textContent = ble.canSpeed ? "接続・操作OK" : "接続・見るだけ"; p.classList.add("ok"); }
+  else { p.textContent = "未接続"; p.classList.remove("ok"); }
+}
+
+async function connect() {
+  if (!navigator.bluetooth) {
+    alert("このブラウザはBluetoothが使えません。iPhoneでは「Bluefy」アプリでこのページを開いてください。");
+    return;
+  }
+  try {
+    blog("マシンを探しています…");
+    const dev = await navigator.bluetooth.requestDevice({
+      filters: [{ services:[FTMS] }, { namePrefix:"Paragon" }, { namePrefix:"PARAGON" }],
+      optionalServices: [FTMS, HRS],
+    });
+    ble.dev = dev;
+    dev.addEventListener("gattserverdisconnected", onDisconnected);
+    blog(`見つけた: ${dev.name || "(名前なし)"}`);
+    const gatt = await dev.gatt.connect();
+    const svc = await gatt.getPrimaryService(FTMS);
+
+    // できる事を読む
+    try {
+      const f = await (await svc.getCharacteristic(0x2acc)).readValue();
+      const target = f.getUint32(4, true);
+      ble.canSpeed = !!(target & 1);
+      ble.canIncl = !!(target & 2);
+      blog(`できる事: 速度の指示=${ble.canSpeed ? "可" : "不可"} 傾斜の指示=${ble.canIncl ? "可" : "不可"} (生値 ${target.toString(2)})`);
+    } catch (e) { blog("できる事の一覧が読めない: " + e.message); }
+
+    // 走行中の数値
+    try {
+      const td = await svc.getCharacteristic(0x2acd);
+      td.addEventListener("characteristicvaluechanged", e => parseTreadmill(e.target.value));
+      await td.startNotifications();
+      blog("走行中の数値を受け取り始めた");
+    } catch (e) { blog("走行中の数値が受け取れない: " + e.message); }
+
+    // 指示の口
+    try {
+      ble.cp = await svc.getCharacteristic(0x2ad9);
+      ble.cp.addEventListener("characteristicvaluechanged", e => {
+        const v = e.target.value;
+        const res = { 1:"成功", 2:"未対応", 3:"値が不正", 4:"失敗", 5:"操作権なし" }[v.getUint8(2)] || v.getUint8(2);
+        blog(`マシンの返事: 指示0x${v.getUint8(1).toString(16)} → ${res}`);
+      });
+      await ble.cp.startNotifications();
+    } catch (e) { ble.cp = null; ble.canSpeed = ble.canIncl = false; blog("指示の口が無い: " + e.message); }
+
+    ble.ready = true; setPill();
+    $("capText").innerHTML = ble.canSpeed
+      ? `<b style="color:#7ee2a8">つながりました。速度${ble.canIncl ? "と傾斜" : ""}をアプリから変えられます。</b>`
+      : `<b style="color:var(--warn)">つながりましたが、このマシンは外からの速度の指示を受け付けません。時計と声で知らせる形で走ります(速度・傾斜はマシンのボタンで)。</b>`;
+  } catch (e) {
+    blog("つなげなかった: " + e.message);
+    $("capText").textContent = "つなげませんでした: " + e.message;
+  }
+}
+function disconnect() { if (ble.dev && ble.dev.gatt.connected) ble.dev.gatt.disconnect(); }
+function onDisconnected() {
+  ble.ready = false; ble.cp = null; setPill(); blog("切れました");
+  if (run && !run.done) speak("マシンとのつながりが切れました。マシンのボタンで操作してください");
+}
+
+function parseTreadmill(v) {
+  // FTMS Treadmill Data の並び(旗で有無が決まる)
+  let o = 0; const flags = v.getUint16(o, true); o += 2;
+  const d = ble.data;
+  if (!(flags & 1)) { d.speed = v.getUint16(o, true) / 100; o += 2; }   // 0ビット目は「無い時に載る」
+  if (flags & 2) o += 2;                                                  // 平均速度
+  if (flags & 4) { d.dist = (v.getUint8(o) | v.getUint8(o + 1) << 8 | v.getUint8(o + 2) << 16) / 1000; o += 3; }
+  if (flags & 8) { d.incl = v.getInt16(o, true) / 10; o += 4; }           // 傾斜+角度
+  if (flags & 16) o += 4;                                                 // 標高
+  if (flags & 32) o += 1;
+  if (flags & 64) o += 1;
+  if (flags & 128) { d.kcal = v.getUint16(o, true); o += 5; }
+  if (flags & 256) { d.hr = v.getUint8(o); o += 1; }
+  if (flags & 512) o += 1;
+  if (flags & 1024) { d.elapsed = v.getUint16(o, true); o += 2; }
+  if (run && !run.done) drawGauges();
+}
+
+async function cpWrite(bytes, what) {
+  if (!ble.cp) return false;
+  try {
+    await ble.cp.writeValueWithResponse(new Uint8Array(bytes));
+    return true;
+  } catch (e) { blog(`${what} を送れなかった: ${e.message}`); return false; }
+}
+const cmd = {
+  take:  () => cpWrite([0x00], "操作権の取得"),
+  start: () => cpWrite([0x07], "開始"),
+  stop:  () => cpWrite([0x08, 0x01], "停止"),
+  pause: () => cpWrite([0x08, 0x02], "一時停止"),
+  speed: (kmh) => { const v = Math.round(kmh * 100); return cpWrite([0x02, v & 255, v >> 8], `速度${kmh}`); },
+  incl:  (pct) => { const v = Math.round(pct * 10) & 0xffff; return cpWrite([0x03, v & 255, v >> 8], `傾斜${pct}`); },
+};
+function controlling() { return ble.ready && ble.canSpeed && !!ble.cp; }
+
+// ============================================================
+// 走る(試し走り=マシン無しでも、時計と声だけで動く)
+// ============================================================
+let run = null, tick = null, wakeLock = null;
+
+function speak(text) {
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text); u.lang = "ja-JP"; u.rate = 1.05;
+    speechSynthesis.speak(u);
+  } catch (e) {}
+  if (navigator.vibrate) navigator.vibrate(200);
+}
+function stepSpeed(s) { return Math.min(s.speed, db.limit); }
+function sayStep(s) {
+  const incl = s.incl ? `、傾斜${s.incl}` : "、傾斜なし";
+  return `${KIND[s.kind]}、${stepSpeed(s)}キロ${incl}、${fmtMin(s.min).replace(".5分", "分半").replace("分", "分間")}`;
+}
+
+async function startRun(id) {
+  const p = db.programs.find(x => x.id === id);
+  if (!p) return;
+  if (run && !run.done) { alert("走っている途中です。先に止めてください。"); return; }
+  showTab("run");
+  const ctl = controlling();
+  const msg = ctl
+    ? `「${p.name}」を始めます。マシンが自動で速度と傾斜を変えます。安全キーは付けましたか？`
+    : `「${p.name}」を${ble.ready ? "時計と声だけで" : "試し走り(マシン無し)で"}始めます。速度・傾斜はマシンのボタンで合わせてください。`;
+  if (!confirm(msg)) return;
+
+  run = { prog:p, i:0, stepStart:0, pausedAt:0, pausedTotal:0, startAt:Date.now(), done:false, warned:false, ctl, distEst:0, lastT:Date.now() };
+  $("runIdle").classList.add("hidden");
+  $("runActive").classList.remove("hidden");
+  $("modeText").textContent = ctl ? "マシンを自動で操作中" : (ble.ready ? "マシンの数値を見ながら、時計と声で案内中" : "試し走り(マシン無し・時計と声だけ)");
+  try { wakeLock = await navigator.wakeLock?.request("screen"); } catch (e) {}
+
+  if (ctl) {
+    await cmd.take();
+    await cmd.start();
+    // マシンが3カウントしてから動き出すので、少し待ってから速さを渡す
+    await new Promise(r => setTimeout(r, 3500));
+  }
+  enterStep(0);
+  tick = setInterval(onTick, 250);
+}
+
+async function enterStep(i) {
+  run.i = i; run.stepStart = Date.now(); run.pausedTotal = 0; run.warned = false;
+  const s = run.prog.steps[i];
+  speak(`${i + 1}段目、${sayStep(s)}`);
+  if (run.ctl) {
+    await cmd.speed(stepSpeed(s));
+    if (ble.canIncl) await cmd.incl(s.incl);
+  }
+  drawRun();
+}
+
+function stepElapsed() {
+  const now = run.pausedAt || Date.now();
+  return (now - run.stepStart - run.pausedTotal) / 1000;
+}
+
+function onTick() {
+  if (!run || run.done || run.pausedAt) return;
+  const s = run.prog.steps[run.i];
+  const left = s.min * 60 - stepElapsed();
+  // マシンの距離が来ない時は、段の速さで見積もる
+  const now = Date.now();
+  run.distEst += stepSpeed(s) * (now - run.lastT) / 3600000; run.lastT = now;
+  if (!run.warned && left <= 10 && run.i + 1 < run.prog.steps.length) {
+    run.warned = true;
+    speak("10秒後に、" + sayStep(run.prog.steps[run.i + 1]));
+  }
+  if (left <= 0) {
+    if (run.i + 1 < run.prog.steps.length) enterStep(run.i + 1);
+    else finishRun();
+    return;
+  }
+  drawRun();
+}
+
+function drawRun() {
+  const p = run.prog, s = p.steps[run.i];
+  const el = stepElapsed(), dur = s.min * 60;
+  $("rStepNo").textContent = `${run.i + 1} / ${p.steps.length} 段目`;
+  $("rLabel").textContent = KIND[s.kind];
+  $("rLabel").style.color = s.kind === "run" ? "var(--run)" : "var(--walk)";
+  $("rTimer").textContent = fmtTime(dur - el);
+  $("rTarget").textContent = `目標 ${stepSpeed(s).toFixed(1)} km/h ・ 傾斜 ${s.incl}%` + (s.speed > db.limit ? `(上限${db.limit}で走る)` : "");
+  $("rProg").style.width = Math.min(100, el / dur * 100) + "%";
+  const doneSec = p.steps.slice(0, run.i).reduce((a, x) => a + x.min * 60, 0) + el;
+  $("rTotal").textContent = `全体 ${fmtTime(doneSec)} / ${fmtTime(totalMin(p) * 60)}`;
+  const n = p.steps[run.i + 1];
+  $("rNext").textContent = n ? `次: ${KIND[n.kind]} ${stepSpeed(n).toFixed(1)}km/h 傾斜${n.incl}% ${fmtMin(n.min)}` : "これが最後の段";
+  drawGauges();
+}
+function drawGauges() {
+  const d = ble.data, live = ble.ready;
+  const s = run.prog.steps[run.i];
+  $("gSpeed").textContent = live && d.speed != null ? d.speed.toFixed(1) : stepSpeed(s).toFixed(1);
+  $("gIncl").textContent = live && d.incl != null ? d.incl.toFixed(1) : s.incl;
+  $("gDist").textContent = (live && d.dist != null ? d.dist : run.distEst).toFixed(2);
+  $("gHR").textContent = live && d.hr ? d.hr : "–";
+}
+
+async function togglePause() {
+  if (!run || run.done) return;
+  if (run.pausedAt) {
+    run.pausedTotal += Date.now() - run.pausedAt;
+    run.pausedAll = (run.pausedAll || 0) + Date.now() - run.pausedAt; run.pausedAt = 0; run.lastT = Date.now();
+    $("pauseBtn").textContent = "一時停止";
+    speak("再開します");
+    if (run.ctl) { await cmd.start(); await new Promise(r => setTimeout(r, 3500)); await enterStepResume(); }
+  } else {
+    run.pausedAt = Date.now();
+    $("pauseBtn").textContent = "再開";
+    speak("一時停止");
+    if (run.ctl) await cmd.pause();
+  }
+}
+async function enterStepResume() {
+  const s = run.prog.steps[run.i];
+  await cmd.speed(stepSpeed(s));
+  if (ble.canIncl) await cmd.incl(s.incl);
+}
+function skipStep() {
+  if (!run || run.done) return;
+  if (run.pausedAt) togglePause();
+  if (run.i + 1 < run.prog.steps.length) enterStep(run.i + 1); else finishRun();
+}
+
+async function stopRun(ask) {
+  if (!run || run.done) return;
+  // 止める時は先にマシンへ停止を送る(聞き返すのはその後)
+  if (run.ctl) { await cmd.incl(0).catch(() => {}); await cmd.stop(); }
+  run.pausedAt = run.pausedAt || Date.now();
+  speak("止めました");
+  finishRun(true);
+}
+
+async function finishRun(stopped) {
+  if (run.done) return;
+  run.done = true; clearInterval(tick);
+  if (run.ctl && !stopped) { await cmd.incl(0); await cmd.stop(); }
+  if (!stopped) speak("おつかれさまでした。メニュー完了です");
+  // 止めた時の一時停止中の分も、走った時間から外す
+  const pausedNow = run.pausedAt ? Date.now() - run.pausedAt : 0;
+  const sec = (Date.now() - run.startAt - (run.pausedAll || 0) - pausedNow) / 1000;
+  const dist = ble.ready && ble.data.dist != null ? ble.data.dist : run.distEst;
+  db.history.unshift({ at: new Date().toISOString(), name: run.prog.name, sec, km: dist, done: !stopped, ctl: run.ctl });
+  db.history = db.history.slice(0, 500); save();
+  try { await wakeLock?.release(); } catch (e) {}
+  $("runActive").classList.add("hidden");
+  $("runIdle").classList.remove("hidden");
+  showTab("log");
+}
+
+// ============================================================
+// 記録
+// ============================================================
+function renderLog() {
+  $("histBody").innerHTML = db.history.map(h => {
+    const d = new Date(h.at);
+    return `<tr><td>${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}</td>
+      <td>${esc(h.name)}${h.done ? "" : " <span style='color:var(--sub)'>(途中まで)</span>"}</td>
+      <td>${fmtTime(h.sec)}</td><td>${h.km.toFixed(2)}km</td></tr>`;
+  }).join("") || `<tr><td colspan="4" class="muted">まだありません</td></tr>`;
+}
+
+// 書き出し: 形を決めておけば、ムニン側はこのファイルを読むだけで済む(アプリはムニンを知らない)
+async function exportAll() {
+  const out = { kind:"paragonx-runmenu", version:1, exportedAt:new Date().toISOString(),
+                machine:"Johnson PARAGON X", programs:db.programs, history:db.history };
+  const name = `ランメニュー_${new Date().toISOString().slice(0, 10)}.json`;
+  const blob = new Blob([JSON.stringify(out, null, 2)], { type:"application/json" });
+  const file = new File([blob], name, { type:"application/json" });
+  if (navigator.canShare && navigator.canShare({ files:[file] })) {
+    try { await navigator.share({ files:[file], title:name }); return; } catch (e) {}
+  }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+}
+
+renderList();
+setPill();
+</script>
+</body>
+</html>

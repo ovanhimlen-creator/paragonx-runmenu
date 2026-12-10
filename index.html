@@ -113,6 +113,17 @@
       <h2>メニュー</h2>
       <div id="progList"></div>
       <button class="primary" style="width:100%;margin-top:6px" onclick="newProgram()">＋ 新しいメニューを作る</button>
+      <button style="width:100%;margin-top:8px" onclick="openPaste()">Claudeのメニューを貼る</button>
+      <div id="pasteBox" class="card hidden">
+        <div class="muted">Claudeが書いたメニューをそのまま貼ってください。前後に普通の文が混ざっていてもかまいません。</div>
+        <textarea id="pasteText" rows="8" style="margin-top:8px;font:inherit;color:var(--text);background:#0e1115;border:1px solid var(--line);border-radius:10px;padding:10px;width:100%"
+          placeholder="ランメニュー: 今日の坂ラン&#10;歩く 5分 4km 傾斜0&#10;走る 10分 8km 傾斜0&#10;走る 5分 8km 傾斜5&#10;歩く 5分 4km 傾斜0"></textarea>
+        <div id="pastePreview" class="muted" style="margin-top:8px"></div>
+        <div class="row" style="margin-top:8px">
+          <button class="grow" onclick="pasteFromClipboard()">コピーした物を貼る</button>
+          <button class="primary grow" onclick="importPasted()">取り込む</button>
+        </div>
+      </div>
     </div>
 
     <div id="editView" class="hidden">
@@ -293,6 +304,80 @@ function renderList() {
     </div>`).join("") || `<div class="muted">メニューがありません。</div>`;
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c])); }
+
+// ============================================================
+// Claudeのメニューを取り込む
+//   書き方(1行=1段):  歩く 5分 4km 傾斜0  /  走る 10分 8.5キロ 傾斜5%
+//   「ランメニュー: 名前」の行があれば名前にする。段でない行は読み飛ばす。
+//   アドレスの #menu=… (文字をURL用に包んだ物)でも同じ書き方を受け取る。
+// ============================================================
+function parseMenuText(text) {
+  const t = String(text || "").normalize("NFKC");   // 全角の数字・記号を半角に
+  let name = "";
+  const steps = [], skipped = [];
+  for (const raw of t.split(/\r?\n/)) {
+    const line = raw.replace(/^[\s\-・*•\d.)）]+(?=[歩走])/, "").trim();
+    if (!line) continue;
+    const nm = line.match(/^ランメニュー\s*[:：]\s*(.+)$/);
+    if (nm) { name = nm[1].trim(); continue; }
+    const k = line.match(/^(歩く|歩き|ウォーク|走る|走り|ラン)/);
+    if (!k) continue;
+    const min = line.match(/(\d+(?:\.\d+)?)\s*分(半)?/);
+    const sp = line.match(/(\d+(?:\.\d+)?)\s*(?:km\/h|km|キロ)/i);
+    const inc = line.match(/傾斜\s*(\d+(?:\.\d+)?)/);
+    if (!min || !sp) { skipped.push(raw.trim()); continue; }
+    const s = {
+      kind: /^(走|ラン)/.test(k[1]) ? "run" : "walk",
+      min: parseFloat(min[1]) + (min[2] ? 0.5 : 0),
+      speed: Math.round(parseFloat(sp[1]) * 10) / 10,
+      incl: inc ? Math.round(parseFloat(inc[1])) : 0,
+    };
+    // マシンの範囲の外は取り込まない(黙って直さない)
+    if (s.min < 0.5 || s.min > 120 || s.speed < 1 || s.speed > 20 || s.incl < 0 || s.incl > INCL_MAX) {
+      skipped.push(raw.trim() + " ← 範囲の外"); continue;
+    }
+    steps.push(s);
+  }
+  return { name: name || "Claudeのメニュー", steps: steps.slice(0, 60), skipped };
+}
+function describeParsed(p) {
+  if (!p.steps.length) return "段が1つも読めませんでした。「歩く 5分 4km 傾斜0」の形の行があるか見てください。";
+  const tmp = { steps: p.steps };
+  let s = `「${esc(p.name)}」 ${p.steps.length}段・${fmtMin(totalMin(tmp))}・約${estKm(tmp).toFixed(1)}km`;
+  if (p.skipped.length) s += `<br><span style="color:var(--warn)">読めなかった行: ${p.skipped.map(esc).join(" / ")}</span>`;
+  return s;
+}
+function openPaste() {
+  $("pasteBox").classList.toggle("hidden");
+  $("pasteText").oninput = () => { $("pastePreview").innerHTML = describeParsed(parseMenuText($("pasteText").value)); };
+}
+async function pasteFromClipboard() {
+  try { $("pasteText").value = await navigator.clipboard.readText(); $("pasteText").oninput(); }
+  catch (e) { alert("自動で貼れませんでした。入れる欄を長押しして「ペースト」を選んでください。"); }
+}
+function addParsed(p) {
+  const prog = { id: uid(), name: p.name, steps: p.steps };
+  db.programs.push(prog); save();
+  return prog;
+}
+function importPasted() {
+  const p = parseMenuText($("pasteText").value);
+  if (!p.steps.length) { $("pastePreview").innerHTML = describeParsed(p); return; }
+  const prog = addParsed(p);
+  $("pasteText").value = ""; $("pastePreview").textContent = ""; $("pasteBox").classList.add("hidden");
+  openEditor(prog.id);
+}
+function importFromHash() {
+  const m = location.hash.match(/^#menu=(.+)$/);
+  if (!m) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  let text = "";
+  try { text = decodeURIComponent(m[1]); } catch (e) { alert("リンクのメニューが読めませんでした。"); return; }
+  const p = parseMenuText(text);
+  if (!p.steps.length) { alert("リンクに段が入っていませんでした。"); return; }
+  if (!confirm(`Claudeから届いたメニューを追加しますか？\n${describeParsed(p).replace(/<[^>]+>/g, " ")}`)) return;
+  openEditor(addParsed(p).id);
+}
 
 function newProgram() {
   const p = { id: uid(), name: "新しいメニュー", steps: [{ kind:"walk", min:5, speed:4.0, incl:0 }] };
@@ -674,6 +759,7 @@ async function exportAll() {
 
 renderList();
 setPill();
+importFromHash();
 if (!navigator.bluetooth) $("noBleHint").classList.remove("hidden");
 // 電波が無くても開けるように、アプリの部品を端末に覚えさせる(使えない環境では何もしない)
 if ("serviceWorker" in navigator && location.protocol === "https:") {

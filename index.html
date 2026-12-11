@@ -113,11 +113,19 @@
       <h2>メニュー</h2>
       <div id="progList"></div>
       <button class="primary" style="width:100%;margin-top:6px" onclick="newProgram()">＋ 新しいメニューを作る</button>
-      <button style="width:100%;margin-top:8px" onclick="openPaste()">Claudeのメニューを貼る</button>
+      <button style="width:100%;margin-top:8px" onclick="openPaste()">🎤 話して・✏️ 書いてメニューを作る(Claudeのも貼れる)</button>
       <div id="pasteBox" class="card hidden">
-        <div class="muted">Claudeが書いたメニューをそのまま貼ってください。前後に普通の文が混ざっていてもかまいません。</div>
+        <div class="muted">ふつうの言葉で話すか書いてください。下に読み取った段が出るので、合っていれば「取り込む」。<br>
+          例:「5分歩いて、8キロで10分走って、傾斜5で5分走って、最後に5分歩く」<br>
+          例:「1分走って1分歩くを8回、最後に5分歩く」<br>
+          速さを言わない時は 歩く4km・走る8km(前に言った速さがあればそれ)、傾斜を言わない時は0。「名前は〇〇」で名前も付けられます。</div>
+        <div class="row" style="margin-top:8px">
+          <button id="dictBtn" class="primary grow" onclick="toggleDictate()">🎤 話して入れる</button>
+          <button class="small" onclick="$('pasteText').value='';$('pasteText').oninput()">消す</button>
+        </div>
+        <div id="dictText" class="muted" style="margin-top:6px"></div>
         <textarea id="pasteText" rows="8" style="margin-top:8px;font:inherit;color:var(--text);background:#0e1115;border:1px solid var(--line);border-radius:10px;padding:10px;width:100%"
-          placeholder="ランメニュー: 今日の坂ラン&#10;歩く 5分 4km 傾斜0&#10;走る 10分 8km 傾斜0&#10;走る 5分 8km 傾斜5&#10;歩く 5分 4km 傾斜0"></textarea>
+          placeholder="ここに書くか、🎤で話す。&#10;例: 5分歩いて、8キロで10分走って、傾斜5で5分走って、最後に5分歩く&#10;Claudeが書いた「歩く 5分 4km 傾斜0」の形もそのまま貼れます"></textarea>
         <div id="pastePreview" class="muted" style="margin-top:8px"></div>
         <div class="row" style="margin-top:8px">
           <button class="grow" onclick="pasteFromClipboard()">コピーした物を貼る</button>
@@ -353,45 +361,114 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"
 //   「ランメニュー: 名前」の行があれば名前にする。段でない行は読み飛ばす。
 //   アドレスの #menu=… (文字をURL用に包んだ物)でも同じ書き方を受け取る。
 // ============================================================
+// メニューの文を段に直す。
+//   ・Claudeの形「歩く 5分 4km 傾斜0」(1行1段)
+//   ・ふつうの言葉「5分歩いて、8キロで10分走って、傾斜5で5分走る」「1分走って1分歩くを8回」
+//   どちらも読む。読めない所・範囲の外は取り込まず「読めなかった所」として見せる(黙って直さない)
+const KIND_RE = /(歩く|歩き|歩い|歩こ|歩|ウォーキング|ウォーク|走る|走り|走っ|走ろ|走|ランニング|ラン|ジョグ|ジョギング)/g;
+const DEF_SPEED = { walk:4, run:8 };
+function menuNorm(t) {
+  return String(t || "").normalize("NFKC")
+    .replace(/[〇零一二三四五六七八九十]+(?=\s*(分|秒|キロ|km|回|セット|本|度|%|パーセント))/g, k => String(kanjiToNum(k)))
+    .replace(/(傾斜|坂|角度|時速|速度|スピード)\s*[をは]?\s*([〇零一二三四五六七八九十]+)/g, (m, a, k) => a + kanjiToNum(k))
+    .replace(/(\d)\s*(点|てん)\s*(\d)/g, "$1.$3")
+    .replace(/ゼロ/g, "0");
+}
+function kindOf(w) { return /^(走|ラン|ジョグ|ジョギ)/.test(w) ? "run" : "walk"; }
+function readMods(m) {
+  const o = {};
+  const mi = m.match(/(\d+(?:\.\d+)?)\s*分(半)?/);
+  if (mi) o.min = parseFloat(mi[1]) + (mi[2] ? 0.5 : 0);
+  else { const se = m.match(/(\d+)\s*秒/); if (se) o.min = Math.max(0.5, Math.round(parseInt(se[1]) / 30) / 2); }
+  const sp = m.match(/(?:時速|速度|スピード)\s*(\d+(?:\.\d+)?)/) || m.match(/(\d+(?:\.\d+)?)\s*(?:km\/h|km|キロ)/i);
+  if (sp) o.speed = Math.round(parseFloat(sp[1]) * 10) / 10;
+  const ic = m.match(/(?:傾斜|坂|角度)\s*(?:を)?\s*(\d+(?:\.\d+)?)/) || m.match(/(\d+(?:\.\d+)?)\s*(?:%|パーセント)/);
+  if (ic) o.incl = Math.round(parseFloat(ic[1]));
+  else if (/平ら|たいら|傾斜なし|傾斜0/.test(m)) o.incl = 0;
+  return o;
+}
 function parseMenuText(text) {
-  const t = String(text || "").normalize("NFKC");   // 全角の数字・記号を半角に
+  const t = menuNorm(text);
   let name = "";
   const steps = [], skipped = [];
-  for (const raw of t.split(/\r?\n/)) {
-    const line = raw.replace(/^[\s\-・*•\d.)）]+(?=[歩走])/, "").trim();
-    if (!line) continue;
-    const nm = line.match(/^ランメニュー\s*[:：]\s*(.+)$/);
-    if (nm) { name = nm[1].trim(); continue; }
-    const k = line.match(/^(歩く|歩き|ウォーク|走る|走り|ラン)/);
-    if (!k) continue;
-    const min = line.match(/(\d+(?:\.\d+)?)\s*分(半)?/);
-    const sp = line.match(/(\d+(?:\.\d+)?)\s*(?:km\/h|km|キロ)/i);
-    const inc = line.match(/傾斜\s*(\d+(?:\.\d+)?)/);
-    if (!min || !sp) { skipped.push(raw.trim()); continue; }
-    const s = {
-      kind: /^(走|ラン)/.test(k[1]) ? "run" : "walk",
-      min: parseFloat(min[1]) + (min[2] ? 0.5 : 0),
-      speed: Math.round(parseFloat(sp[1]) * 10) / 10,
-      incl: inc ? Math.round(parseFloat(inc[1])) : 0,
-    };
-    // マシンの範囲の外は取り込まない(黙って直さない)
-    if (s.min < 0.5 || s.min > 120 || s.speed < 1 || s.speed > 20 || s.incl < 0 || s.incl > INCL_MAX) {
-      skipped.push(raw.trim() + " ← 範囲の外"); continue;
-    }
-    steps.push(s);
+  const last = {};                                     // 前に言った速さ(歩く・走るそれぞれ)
+  const nm = t.match(/(?:ランメニュー|名前)\s*(?:は|[:：])\s*([^\n、。]+)/);
+  if (nm) name = nm[1].replace(/(です|にして|で)$/, "").trim();
+  // 文に分ける: 改行・「。」・「、」・「最後に」「それから」「その後」「次に」
+  const sentences = t.replace(/(?:ランメニュー|名前)\s*(?:は|[:：])\s*[^\n、。]+/g, "")
+    .split(/\n|。|、|,|最後に|それから|その後|そのあと|次に|続けて/).map(x => x.trim()).filter(Boolean);
+  // 「、」で区切った1つ1つを読む。「〜を8回」はその区切りの中の段だけを繰り返す
+  for (let raw of sentences) {
+    const sent = raw.replace(/^[\s\-・*•]+/, "").replace(/^\d+(?:[)）]|\.(?!\d))\s*/, "");   // 頭の「1.」「2)」は番号(「8.5キロ」は消さない)
+    // 繰り返し(「〜を8回」「×8」「8セット」)は先に抜き出す
+    let rep = 1;
+    const rm = sent.match(/(\d+)\s*(?:回|セット|本)|[x×]\s*(\d+)/i);
+    const body = rm ? sent.replace(rm[0], " ") : sent;
+    if (rm) rep = parseInt(rm[1] || rm[2]);
+    const hits = [...body.matchAll(KIND_RE)];
+    if (!hits.length) { if (/\d/.test(body)) skipped.push(raw); continue; }
+    // 「歩く 5分 …」(動きが先)か「5分歩く」(動きが後)か
+    const kindFirst = hits[0].index === 0 || /^[^\d]*$/.test(body.slice(0, hits[0].index));
+    const chunk = [];
+    hits.forEach((h, i) => {
+      const mods = kindFirst
+        ? body.slice(h.index + h[0].length, i + 1 < hits.length ? hits[i + 1].index : body.length)
+        : body.slice(i === 0 ? 0 : hits[i - 1].index + hits[i - 1][0].length, h.index)
+          + (i + 1 === hits.length ? body.slice(h.index + h[0].length) : "");
+      const kind = kindOf(h[0]), o = readMods(mods);
+      if (o.min == null) { skipped.push(`${sent} ← 時間が無い`); return; }
+      const st = { kind, min:o.min, speed: o.speed ?? last[kind] ?? DEF_SPEED[kind], incl: o.incl ?? 0 };
+      if (o.speed != null) last[kind] = o.speed;
+      if (st.min < 0.5 || st.min > 120 || st.speed < 1 || st.speed > 20 || st.incl < 0 || st.incl > INCL_MAX) {
+        skipped.push(`${sent} ← 範囲の外(速さ1〜20km・傾斜0〜${INCL_MAX}・時間0.5〜120分)`); return;
+      }
+      chunk.push(st);
+    });
+    if (rep > 30) { skipped.push(raw + " ← 繰り返しが多すぎる"); rep = 1; }
+    for (let r = 0; r < rep; r++) chunk.forEach(c => steps.push({ ...c }));
   }
-  return { name: name || "Claudeのメニュー", steps: steps.slice(0, 60), skipped };
+  const d = new Date();
+  return { name: name || `言葉のメニュー ${d.getMonth() + 1}/${d.getDate()}`, steps: steps.slice(0, 60), skipped };
 }
 function describeParsed(p) {
-  if (!p.steps.length) return "段が1つも読めませんでした。「歩く 5分 4km 傾斜0」の形の行があるか見てください。";
+  if (!p.steps.length) return "段が1つも読めませんでした。「5分歩く」「8キロで10分走る」のように、時間と歩く/走るを入れてください。"
+    + (p.skipped.length ? `<br><span style="color:var(--warn)">読めなかった所: ${p.skipped.map(esc).join(" / ")}</span>` : "");
   const tmp = { steps: p.steps };
   let s = `「${esc(p.name)}」 ${p.steps.length}段・${fmtMin(totalMin(tmp))}・約${estKm(tmp).toFixed(1)}km`;
-  if (p.skipped.length) s += `<br><span style="color:var(--warn)">読めなかった行: ${p.skipped.map(esc).join(" / ")}</span>`;
+  s += "<ol style='margin:6px 0 0;padding-left:22px'>" + p.steps.map(x =>
+    `<li style="color:${x.kind === "run" ? "var(--run)" : "var(--walk)"}">${KIND[x.kind]} ${fmtMin(x.min)} ${x.speed}km 傾斜${x.incl}%</li>`).join("") + "</ol>";
+  if (p.skipped.length) s += `<span style="color:var(--warn)">読めなかった所(取り込みません): ${p.skipped.map(esc).join(" / ")}</span>`;
   return s;
 }
 function openPaste() {
   $("pasteBox").classList.toggle("hidden");
   $("pasteText").oninput = () => { $("pastePreview").innerHTML = describeParsed(parseMenuText($("pasteText").value)); };
+}
+// 話して入れる: 聞き取った文を欄の後ろに足していく(Enterまで待たず、話した分だけ増える)
+const dict = { rec:null, on:false };
+function toggleDictate() {
+  if (dict.on) { dict.on = false; try { dict.rec.stop(); } catch (e) {} return; }
+  const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!R) { alert("このブラウザでは🎤の聞き取りが使えません。欄をタップして、キーボードのマイクで話してください(同じように入ります)。"); return; }
+  const rec = new R(); rec.lang = "ja-JP"; rec.continuous = true; rec.interimResults = true;
+  rec.onresult = (e) => {
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const tx = e.results[i][0].transcript;
+      if (e.results[i].isFinal) {
+        const ta = $("pasteText");
+        ta.value = (ta.value && !/[、。\n]$/.test(ta.value) ? ta.value + "、" : ta.value) + tx;
+        ta.oninput();
+      } else interim += tx;
+    }
+    $("dictText").textContent = interim ? "聞き取り中: " + interim : "聞いています… 終わったらもう一度押す";
+  };
+  rec.onerror = (e) => { $("dictText").textContent = "聞き取れませんでした: " + e.error + "(キーボードのマイクでも入れられます)"; };
+  rec.onend = () => { dict.on = false; $("dictBtn").textContent = "🎤 話して入れる"; if (!/できません|聞き取れません/.test($("dictText").textContent)) $("dictText").textContent = ""; };
+  dict.rec = rec; dict.on = true;
+  try { rec.start(); } catch (e) { dict.on = false; return; }
+  $("dictBtn").textContent = "■ 話し終わった";
+  $("dictText").textContent = "聞いています… 例「5分歩いて、8キロで10分走る」";
 }
 async function pasteFromClipboard() {
   try { $("pasteText").value = await navigator.clipboard.readText(); $("pasteText").oninput(); }
@@ -849,6 +926,7 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 function curSpeed() { return run && run.over.speed != null ? run.over.speed : stepSpeed(run.prog.steps[run.i]); }
 function curIncl()  { return run && run.over.incl  != null ? run.over.incl  : run.prog.steps[run.i].incl; }
 function running()  { return run && !run.done; }
+function curNextSpeed(n) { return stepSpeed(n).toFixed(1); }
 
 function noteCtl(text) {
   const t = new Date().toLocaleTimeString("ja-JP");
@@ -1053,12 +1131,20 @@ function updateNowPlaying() {
   const title = `${KIND[s.kind]} ${curSpeed().toFixed(1)}km/h 傾斜${curIncl()}%`;
   const bpm = currentHR();
   const artist = `${run.i + 1}/${run.prog.steps.length}段目${bpm ? ` ♥${bpm}` : ""}${run.pausedAt ? "・一時停止中" : ""}`;
-  if (title + artist === watchCtl.last) return;
-  watchCtl.last = title + artist;
+  const n = run.prog.steps[run.i + 1];
+  const album = n ? `次: ${KIND[n.kind]} ${curNextSpeed(n)}km 傾斜${n.incl}% ${fmtMin(n.min)}` : "これが最後の段";
+  // 段の残り時間は、時計の再生中の進み具合の棒と残り時間で出す(時計が自分で進めるので毎秒送らなくてよい)
+  const key = title + artist + album + run.i + (run.pausedAt ? "p" : "") + run.pausedTotal;
+  if (key === watchCtl.last) return;
+  watchCtl.last = key;
   try {
-    navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album:"ランメニュー",
+    navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album,
       artwork:[{ src:"icon-512.png", sizes:"512x512", type:"image/png" }] });
     navigator.mediaSession.playbackState = run.pausedAt ? "paused" : "playing";
+  } catch (e) {}
+  try {
+    const dur = s.min * 60;
+    navigator.mediaSession.setPositionState({ duration: dur, position: clamp(stepElapsed(), 0, dur), playbackRate: 1 });
   } catch (e) {}
 }
 

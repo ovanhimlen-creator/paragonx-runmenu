@@ -203,6 +203,27 @@
         <button class="danger" onclick="stopRun(true)">■ 止める</button>
       </div>
       <div id="modeText" class="muted" style="margin-top:8px;text-align:center"></div>
+      <div class="card">
+        <div style="font-weight:700;margin-bottom:6px">走りながら変える</div>
+        <div class="row">
+          <button id="voiceBtn" class="grow" onclick="toggleVoice()">🎤 声で操作: 切</button>
+          <button id="watchBtn" class="grow" onclick="toggleWatch()">⌚ 時計のボタン: 切</button>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button class="small grow" onclick="setSpeedNow(curSpeed() - SPEED_STEP, 'ボタン')">速度 −</button>
+          <button class="small grow" onclick="setSpeedNow(curSpeed() + SPEED_STEP, 'ボタン')">速度 ＋</button>
+          <button class="small grow" onclick="setInclNow(curIncl() - INCL_STEP, 'ボタン')">傾斜 −</button>
+          <button class="small grow" onclick="setInclNow(curIncl() + INCL_STEP, 'ボタン')">傾斜 ＋</button>
+        </div>
+        <div id="ctlText" class="muted" style="margin-top:8px"></div>
+        <details style="margin-top:6px"><summary class="muted">声の言い方・時計のボタン</summary>
+          <div class="muted" style="margin-top:6px;line-height:1.7">
+            声: 「速度8」「速度上げて」「速度下げて」「速度1上げて」／「傾斜5」「傾斜上げて」「傾斜下げて」「傾斜ゼロ」／「止めて」(一時停止)「再開」／「次の段」／「いまどう？」(今の速さを読み上げ)／「終わり」(メニューを止める)<br>
+            時計(再生中の画面): ⏯ 一時停止・再開 ／ ⏭ 速度＋0.5 ／ ⏮ 速度−0.5<br>
+            変えた速さ・傾斜はこの段の間だけ。次の段に入るとメニューの値に戻ります。速度の上限は超えません。
+          </div>
+        </details>
+      </div>
     </div>
   </section>
 
@@ -638,9 +659,12 @@ function controlling() { return ble.ready && ble.canSpeed && !!ble.cp; }
 let run = null, tick = null, wakeLock = null;
 
 function speak(text) {
+  // 声で操作する時に、自分の読み上げを指示と聞き違えないよう、言った事と時刻を控える
+  voice.said = text; voice.saidAt = Date.now();
   try {
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text); u.lang = "ja-JP"; u.rate = 1.05;
+    u.onend = () => { voice.ttsEnd = Date.now(); };
     speechSynthesis.speak(u);
   } catch (e) {}
   if (navigator.vibrate) navigator.vibrate(200);
@@ -662,10 +686,13 @@ async function startRun(id) {
     : `「${p.name}」を${ble.ready ? "時計と声だけで" : "試し走り(マシン無し)で"}始めます。速度・傾斜はマシンのボタンで合わせてください。`;
   if (!confirm(msg)) return;
 
-  run = { prog:p, i:0, stepStart:0, pausedAt:0, pausedTotal:0, startAt:Date.now(), done:false, warned:false, ctl, distEst:0, lastT:Date.now() };
+  run = { over:{}, prog:p, i:0, stepStart:0, pausedAt:0, pausedTotal:0, startAt:Date.now(), done:false, warned:false, ctl, distEst:0, lastT:Date.now() };
   $("runIdle").classList.add("hidden");
   $("runActive").classList.remove("hidden");
   $("modeText").textContent = ctl ? "マシンを自動で操作中" : (ble.ready ? "マシンの数値を見ながら、時計と声で案内中" : "試し走り(マシン無し・時計と声だけ)");
+  // 前回オンにしていた物は、押した流れのまま入れる(マイクと音は押した時でないと始められない)
+  if (db.voiceOn && !voice.on) toggleVoice(true);
+  if (db.watchOn && !watchCtl.on) toggleWatch(true);
   try { wakeLock = await navigator.wakeLock?.request("screen"); } catch (e) {}
 
   if (ctl) {
@@ -679,7 +706,7 @@ async function startRun(id) {
 }
 
 async function enterStep(i) {
-  run.i = i; run.stepStart = Date.now(); run.pausedTotal = 0; run.warned = false;
+  run.i = i; run.stepStart = Date.now(); run.pausedTotal = 0; run.warned = false; run.over = {};
   const s = run.prog.steps[i];
   speak(`${i + 1}段目、${sayStep(s)}`);
   if (run.ctl) {
@@ -700,7 +727,7 @@ function onTick() {
   const left = s.min * 60 - stepElapsed();
   // マシンの距離が来ない時は、段の速さで見積もる
   const now = Date.now();
-  run.distEst += stepSpeed(s) * (now - run.lastT) / 3600000; run.lastT = now;
+  run.distEst += curSpeed() * (now - run.lastT) / 3600000; run.lastT = now;
   if (!run.warned && left <= 10 && run.i + 1 < run.prog.steps.length) {
     run.warned = true;
     speak("10秒後に、" + sayStep(run.prog.steps[run.i + 1]));
@@ -720,19 +747,22 @@ function drawRun() {
   $("rLabel").textContent = KIND[s.kind];
   $("rLabel").style.color = s.kind === "run" ? "var(--run)" : "var(--walk)";
   $("rTimer").textContent = fmtTime(dur - el);
-  $("rTarget").textContent = `目標 ${stepSpeed(s).toFixed(1)} km/h ・ 傾斜 ${s.incl}%` + (s.speed > db.limit ? `(上限${db.limit}で走る)` : "");
+  const changed = run.over.speed != null || run.over.incl != null;
+  $("rTarget").textContent = `目標 ${curSpeed().toFixed(1)} km/h ・ 傾斜 ${curIncl()}%`
+    + (changed ? "(この段だけ変更中)" : (s.speed > db.limit ? `(上限${db.limit}で走る)` : ""));
   $("rProg").style.width = Math.min(100, el / dur * 100) + "%";
   const doneSec = p.steps.slice(0, run.i).reduce((a, x) => a + x.min * 60, 0) + el;
   $("rTotal").textContent = `全体 ${fmtTime(doneSec)} / ${fmtTime(totalMin(p) * 60)}`;
   const n = p.steps[run.i + 1];
   $("rNext").textContent = n ? `次: ${KIND[n.kind]} ${stepSpeed(n).toFixed(1)}km/h 傾斜${n.incl}% ${fmtMin(n.min)}` : "これが最後の段";
   drawGauges();
+  updateNowPlaying();
 }
 function drawGauges() {
   const d = ble.data, live = ble.ready;
   const s = run.prog.steps[run.i];
-  $("gSpeed").textContent = live && d.speed != null ? d.speed.toFixed(1) : stepSpeed(s).toFixed(1);
-  $("gIncl").textContent = live && d.incl != null ? d.incl.toFixed(1) : s.incl;
+  $("gSpeed").textContent = live && d.speed != null ? d.speed.toFixed(1) : curSpeed().toFixed(1);
+  $("gIncl").textContent = live && d.incl != null ? d.incl.toFixed(1) : curIncl();
   $("gDist").textContent = (live && d.dist != null ? d.dist : run.distEst).toFixed(2);
   $("gHR").textContent = live && d.hr ? d.hr : "–";
 }
@@ -751,11 +781,11 @@ async function togglePause() {
     speak("一時停止");
     if (run.ctl) await cmd.pause();
   }
+  updateNowPlaying();
 }
 async function enterStepResume() {
-  const s = run.prog.steps[run.i];
-  await cmd.speed(stepSpeed(s));
-  if (ble.canIncl) await cmd.incl(s.incl);
+  await cmd.speed(curSpeed());
+  if (ble.canIncl) await cmd.incl(curIncl());
 }
 function skipStep() {
   if (!run || run.done) return;
@@ -788,6 +818,222 @@ async function finishRun(stopped) {
   $("runActive").classList.add("hidden");
   $("runIdle").classList.remove("hidden");
   showTab("log");
+}
+
+// ============================================================
+// 走りながら変える(声・時計の再生中ボタン・画面のボタン)
+//   変えた値は「この段の間だけ」。次の段に入るとメニューの値に戻る
+// ============================================================
+const SPEED_MIN = 0.8, SPEED_STEP = 0.5, INCL_STEP = 1;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+function curSpeed() { return run && run.over.speed != null ? run.over.speed : stepSpeed(run.prog.steps[run.i]); }
+function curIncl()  { return run && run.over.incl  != null ? run.over.incl  : run.prog.steps[run.i].incl; }
+function running()  { return run && !run.done; }
+
+function noteCtl(text) {
+  const t = new Date().toLocaleTimeString("ja-JP");
+  $("ctlText").textContent = `${t} ${text}`;
+  blog(text);
+}
+
+async function setSpeedNow(kmh, how) {
+  if (!running()) return;
+  const want = Math.round(kmh * 10) / 10;
+  const v = Math.round(clamp(want, SPEED_MIN, db.limit) * 10) / 10;
+  run.over.speed = v;
+  if (run.ctl && !run.pausedAt) await cmd.speed(v);
+  const note = want > db.limit ? `、上限の${db.limit}です` : "";
+  speak(`速度${v}${note}` + (run.ctl ? "" : "。マシンで合わせてください"));
+  noteCtl(`${how}: 速度 ${v} km/h`);
+  drawRun();
+}
+async function setInclNow(pct, how) {
+  if (!running()) return;
+  const v = Math.round(clamp(pct, 0, INCL_MAX));
+  run.over.incl = v;
+  if (run.ctl && !ble.canIncl) {
+    speak(`傾斜${v}。このマシンは傾斜をアプリから変えられないので、マシンで合わせてください`);
+  } else {
+    if (run.ctl && !run.pausedAt) await cmd.incl(v);
+    speak(`傾斜${v}` + (run.ctl ? "" : "。マシンで合わせてください"));
+  }
+  noteCtl(`${how}: 傾斜 ${v}%`);
+  drawRun();
+}
+function sayStatus() {
+  if (!running()) { speak("いまは走っていません"); return; }
+  const s = run.prog.steps[run.i];
+  const left = Math.max(0, Math.round(s.min * 60 - stepElapsed()));
+  const d = ble.data, live = ble.ready;
+  const sp = live && d.speed != null ? d.speed.toFixed(1) : curSpeed();
+  const ic = live && d.incl != null ? Math.round(d.incl) : curIncl();
+  const hr = live && d.hr ? `、心拍${d.hr}` : "";
+  speak(`${run.i + 1}段目、速度${sp}、傾斜${ic}${hr}、この段の残り${Math.floor(left / 60)}分${left % 60}秒`);
+}
+
+// ---------- 声 ----------
+// 聞いた言葉を指示に直す。分からない言葉は何もしない(null)
+const KANJI_NUM = { "〇":0, "零":0, "一":1, "二":2, "三":3, "四":4, "五":5, "六":6, "七":7, "八":8, "九":9 };
+function kanjiToNum(k) {
+  if (!k.includes("十")) return Number([...k].map(c => KANJI_NUM[c]).join(""));
+  const [a, b] = k.split("十");
+  return (a ? KANJI_NUM[a] : 1) * 10 + (b ? KANJI_NUM[b] : 0);
+}
+function normVoice(t) {
+  return String(t)
+    .replace(/[０-９．]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .replace(/[〇零一二三四五六七八九十]+/g, k => String(kanjiToNum(k)))
+    .replace(/(\d)\s*(点|てん)\s*(\d)/g, "$1.$3")
+    .replace(/[\s、。,!！?？]/g, "")
+    .replace(/ゼロ|れい/g, "0")
+    .toLowerCase();
+}
+function parseVoiceCmd(raw) {
+  const t = normVoice(raw);
+  const num = (t.match(/\d+(\.\d+)?/) || [])[0];
+  const n = num != null ? Number(num) : null;
+  const up = /上げ|あげ|アップ|速く|はやく|早く|高く|きつく/.test(t);
+  const down = /下げ|さげ|ダウン|遅く|おそく|落と|低く|ゆるく/.test(t);
+  if (/終わり|終了|おしまい/.test(t)) return { op:"finish" };
+  if (/いまどう|今どう|今何|いまなん|状況|今の速|今のスピード/.test(t)) return { op:"status" };
+  if (/速度|スピード|そくど/.test(t)) {
+    if (up)   return { op:"speedBy", v: n != null && n <= 5 ? n : SPEED_STEP };
+    if (down) return { op:"speedBy", v: -(n != null && n <= 5 ? n : SPEED_STEP) };
+    if (n != null) return { op:"speed", v:n };
+    return null;
+  }
+  if (/傾斜|けいしゃ|角度|坂/.test(t)) {
+    if (/なし|平ら|たいら|戻/.test(t) || (n === 0 && !up && !down)) return { op:"incl", v:0 };
+    if (up)   return { op:"inclBy", v: n != null && n <= 5 ? n : INCL_STEP };
+    if (down) return { op:"inclBy", v: -(n != null && n <= 5 ? n : INCL_STEP) };
+    if (n != null) return { op:"incl", v:n };
+    return null;
+  }
+  if (/次の段|次に進|次へ|スキップ/.test(t)) return { op:"next" };
+  if (/再開|スタート|動かして|続けて/.test(t)) return { op:"resume" };
+  if (/止め|とめ|止ま|ストップ|停止|待って/.test(t)) return { op:"pause" };
+  return null;
+}
+
+const voice = { rec:null, on:false, said:"", saidAt:0, ttsEnd:0 };
+function voiceSupported() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); }
+function setVoiceUI() { $("voiceBtn").textContent = `🎤 声で操作: ${voice.on ? "入" : "切"}`; $("voiceBtn").classList.toggle("primary", voice.on); }
+
+function toggleVoice(auto) {
+  if (voice.on && !auto) {
+    voice.on = false; db.voiceOn = false; save();
+    try { voice.rec.stop(); } catch (e) {}
+    setVoiceUI(); noteCtl("声で操作を切りました"); return;
+  }
+  if (!voiceSupported()) {
+    noteCtl("このブラウザは声の聞き取りができません");
+    if (!auto) alert("このブラウザでは声の聞き取りが使えませんでした。時計のボタンと画面のボタンで操作してください。(記録をコピーしてClaudeに貼ると、原因を調べられます)");
+    return;
+  }
+  const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const rec = new R();
+  rec.lang = "ja-JP"; rec.continuous = true; rec.interimResults = false;
+  rec.onresult = (e) => {
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      if (e.results[i].isFinal) onHeard(e.results[i][0].transcript);
+    }
+  };
+  rec.onerror = (e) => {
+    blog("声の聞き取り: " + e.error);
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      voice.on = false; setVoiceUI();
+      noteCtl("マイクか声の聞き取りが許可されていません");
+      alert("マイクか声の聞き取りが許可されていません。iPhoneの設定で、このアプリ(Bluefy)のマイクと音声認識を許可してください。");
+    }
+  };
+  // iPhoneは黙っていると聞き取りが止まる。入のままなら、すぐ聞き直す
+  rec.onend = () => { if (voice.on && voice.rec === rec) setTimeout(() => { try { rec.start(); } catch (e) {} }, 300); };
+  voice.rec = rec; voice.on = true; db.voiceOn = true; save();
+  try { rec.start(); } catch (e) { blog("声の聞き取りを始められない: " + e.message); }
+  setVoiceUI(); noteCtl("声で操作を入れました。「速度8」「傾斜上げて」のように話してください");
+}
+
+function onHeard(text) {
+  // 自分の読み上げを拾った物は捨てる(「10秒後に…傾斜2」を指示と取ると勝手に変わる)
+  const t = normVoice(text), said = normVoice(voice.said);
+  const echo = (speechSynthesis.speaking || Date.now() - voice.ttsEnd < 800)
+            || (Date.now() - voice.saidAt < 8000 && t.length >= 2 && said.includes(t));
+  if (echo) { blog(`(読み上げの声として無視) ${text}`); return; }
+  const c = parseVoiceCmd(text);
+  if (!c) { blog(`(指示ではない) ${text}`); return; }
+  blog(`声: 「${text}」→ ${c.op}${c.v != null ? " " + c.v : ""}`);
+  doCmd(c, "声");
+}
+
+function doCmd(c, how) {
+  if (!running()) { if (c.op === "status") sayStatus(); else speak("いまは走っていません"); return; }
+  switch (c.op) {
+    case "speed":   return setSpeedNow(c.v, how);
+    case "speedBy": return setSpeedNow(curSpeed() + c.v, how);
+    case "incl":    return setInclNow(c.v, how);
+    case "inclBy":  return setInclNow(curIncl() + c.v, how);
+    case "pause":   if (!run.pausedAt) { noteCtl(`${how}: 一時停止`); return togglePause(); } return;
+    case "resume":  if (run.pausedAt)  { noteCtl(`${how}: 再開`); return togglePause(); } return;
+    case "next":    noteCtl(`${how}: 次の段へ`); return skipStep();
+    case "status":  return sayStatus();
+    case "finish":  noteCtl(`${how}: 終わり`); return stopRun(false);
+  }
+}
+
+// ---------- 時計の再生中ボタン ----------
+// 無音の「曲」を流すと、Apple Watchの「再生中」に ⏮ ⏯ ⏭ が出る。そのボタンをマシンの操作に使う
+const watchCtl = { on:false, audio:null, last:"" };
+function silentWavURL() {
+  const rate = 8000, n = rate;                       // 1秒の無音(8bit)
+  const b = new DataView(new ArrayBuffer(44 + n));
+  const w = (o, s) => [...s].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF"); b.setUint32(4, 36 + n, true); w(8, "WAVE"); w(12, "fmt ");
+  b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
+  b.setUint32(24, rate, true); b.setUint32(28, rate, true); b.setUint16(32, 1, true); b.setUint16(34, 8, true);
+  w(36, "data"); b.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) b.setUint8(44 + i, 128);
+  return URL.createObjectURL(new Blob([b], { type:"audio/wav" }));
+}
+function setWatchUI() { $("watchBtn").textContent = `⌚ 時計のボタン: ${watchCtl.on ? "入" : "切"}`; $("watchBtn").classList.toggle("primary", watchCtl.on); }
+
+async function toggleWatch(auto) {
+  const ms = navigator.mediaSession;
+  if (watchCtl.on && !auto) {
+    watchCtl.on = false; db.watchOn = false; save();
+    try { watchCtl.audio.pause(); } catch (e) {}
+    if (ms) for (const a of ["play", "pause", "nexttrack", "previoustrack"]) { try { ms.setActionHandler(a, null); } catch (e) {} }
+    setWatchUI(); noteCtl("時計のボタンを切りました"); return;
+  }
+  if (!ms) {
+    noteCtl("このブラウザは時計のボタン(再生中)と結べません");
+    if (!auto) alert("このブラウザでは時計の「再生中」ボタンと結べませんでした。声と画面のボタンで操作してください。");
+    return;
+  }
+  if (!watchCtl.audio) { watchCtl.audio = new Audio(silentWavURL()); watchCtl.audio.loop = true; }
+  try { await watchCtl.audio.play(); }
+  catch (e) { noteCtl("無音の曲を流せませんでした: " + e.message); if (!auto) alert("音を流し始められませんでした。もう一度ボタンを押してください。"); return; }
+  const on = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) { blog(`時計の${a}は使えない`); } };
+  on("play",  () => { watchCtl.audio.play().catch(() => {}); ms.playbackState = "playing"; doCmd({ op:"resume" }, "時計"); });
+  on("pause", () => { ms.playbackState = "paused"; doCmd({ op:"pause" }, "時計"); });
+  on("nexttrack",     () => doCmd({ op:"speedBy", v: SPEED_STEP }, "時計"));
+  on("previoustrack", () => doCmd({ op:"speedBy", v: -SPEED_STEP }, "時計"));
+  watchCtl.on = true; db.watchOn = true; save(); watchCtl.last = "";
+  setWatchUI(); updateNowPlaying();
+  noteCtl("時計のボタンを入れました。時計の「再生中」で ⏭ 速く ⏮ 遅く ⏯ 一時停止");
+}
+// 時計の「再生中」の題名に、いまの段と速さを出す(変わった時だけ書き換える)
+function updateNowPlaying() {
+  if (!watchCtl.on || !navigator.mediaSession || !running() || typeof MediaMetadata === "undefined") return;
+  const s = run.prog.steps[run.i];
+  const title = `${KIND[s.kind]} ${curSpeed().toFixed(1)}km/h 傾斜${curIncl()}%`;
+  const artist = `${run.i + 1}/${run.prog.steps.length}段目${run.pausedAt ? "・一時停止中" : ""}`;
+  if (title + artist === watchCtl.last) return;
+  watchCtl.last = title + artist;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album:"ランメニュー",
+      artwork:[{ src:"icon-512.png", sizes:"512x512", type:"image/png" }] });
+    navigator.mediaSession.playbackState = run.pausedAt ? "paused" : "playing";
+  } catch (e) {}
 }
 
 // ============================================================

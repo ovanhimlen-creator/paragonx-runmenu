@@ -11,6 +11,20 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
 <script src="paragon-ftms.js?v=1.2.0"></script>
+<script>
+// 部品の版がこのページの期待と違えば(端末に古い控えが残っている)、控えを消して1回だけ読み直す
+const NEED_FTMS = "1.2.0";
+async function freshReload() {
+  try {
+    if (navigator.serviceWorker) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+    if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+  } catch (e) {}
+  location.replace(location.pathname + "?r=" + Date.now());
+}
+if (!window.ParagonFTMS || ParagonFTMS.VERSION !== NEED_FTMS) {
+  if (!sessionStorage.getItem("ftmsReloaded")) { sessionStorage.setItem("ftmsReloaded", "1"); freshReload(); }
+} else sessionStorage.removeItem("ftmsReloaded");
+</script>
 <title>ランメニュー PARAGON X</title>
 <style>
   :root {
@@ -190,6 +204,7 @@
         <div class="row" style="margin-top:10px">
           <button class="small grow" onclick="connect(true)">見つからない時: 全部の機器から選ぶ</button>
           <button class="small" onclick="copyLog()">記録をコピー</button>
+          <button class="small" onclick="freshReload()">最新の版にする</button>
         </div>
       </div>
       <div class="card">

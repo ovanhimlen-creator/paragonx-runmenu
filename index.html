@@ -696,6 +696,14 @@ function drawHold() {
   if (on) $("holdKm").textContent = run.hold;
 }
 
+// 失敗の中身を必ず文字にする(Bluefyは message の無い物を投げることがある)
+function errText(e) {
+  if (e == null) return "(中身なし)";
+  if (typeof e === "string") return e;
+  const parts = [e.name, e.message, e.code != null ? "code " + e.code : ""].filter(Boolean);
+  if (parts.length) return parts.join(" / ");
+  try { return JSON.stringify(e) || String(e); } catch (x) { return String(e); }
+}
 async function connect(all) {
   if (!navigator.bluetooth) {
     alert("このブラウザはBluetoothが使えません。iPhoneでは「Bluefy」アプリでこのページを開いてください。");
@@ -708,8 +716,15 @@ async function connect(all) {
       ? `<b style="color:#7ee2a8">つながりました。速度${info.canIncl ? "と傾斜" : ""}をアプリから変えられます。</b>`
       : `<b style="color:var(--warn)">つながりましたが、このマシンは外からの速度の指示を受け付けません。時計と声で知らせる形で走ります(速度・傾斜はマシンのボタンで)。</b>`;
   } catch (e) {
-    blog("つなげなかった: " + e.message);
-    $("capText").textContent = "つなげませんでした: " + e.message;
+    const why = errText(e);
+    blog("つなげなかった: " + why);
+    let hint = "";
+    try {
+      if (navigator.bluetooth.getAvailability && !(await navigator.bluetooth.getAvailability()))
+        hint = " — iPhoneのBluetoothが使えない状態です。「設定」でBluetoothをオンにし、「設定」→「Bluefy」でBluetoothを許可してください。";
+    } catch (e2) {}
+    if (hint) blog("Bluetoothが使えない状態(getAvailability=false)");
+    $("capText").textContent = "つなげませんでした: " + why + hint;
     setPill();
   }
 }
@@ -1164,8 +1179,8 @@ async function connectHR() {
     const info = await heart.connect();
     $("hrText").textContent = `つながりました(${info.name || "名前なし"})。数字が来るのを待っています…`;
   } catch (e) {
-    blog("心拍とつなげなかった: " + e.message);
-    $("hrText").textContent = "つなげませんでした: " + e.message;
+    blog("心拍とつなげなかった: " + errText(e));
+    $("hrText").textContent = "つなげませんでした: " + errText(e);
   }
 }
 function disconnectHR() { heart.disconnect(); }

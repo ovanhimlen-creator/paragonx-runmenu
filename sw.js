@@ -1,6 +1,6 @@
 // 電波が無くても開けるように、アプリの部品を端末に置いておく。
 // 先にネットを見て、取れたら置き直す(直した版がすぐ届く)。取れない時だけ置いた物を使う。
-const CACHE = "runmenu-v9";
+const CACHE = "runmenu-v10";
 const FILES = ["./", "./index.html", "./paragon-ftms.js", "./manifest.json", "./icon-180.png", "./icon-192.png", "./icon-512.png"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

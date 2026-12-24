@@ -284,3 +284,16 @@ test("急いで下げる: 待っている速い指示を取り消し、最後は
   assert.deepEqual(fake.writes.at(-1), [2, 44, 1]);
   assert.ok(!fake.writes.some(a => a.join(",") === "2,120,5"), "14km が送られた");
 });
+
+test("Bluefy向け: 機器を探す頼みは全部、正式な長い書き方(短い数字だと「2」で断られる)", async () => {
+  const fake = fakeMachine();
+  const m = new F.Machine({ bluetooth: fake.bluetooth });
+  await m.connect();
+  const long = /^0000[0-9a-f]{4}-0000-1000-8000-00805f9b34fb$/;
+  const o = fake.bluetooth.lastOpts;
+  for (const u of o.optionalServices) assert.match(u, long);
+  for (const f of o.filters) for (const u of (f.services || [])) assert.match(u, long);
+  assert.equal(F.UUID.FTMS, "00001826-0000-1000-8000-00805f9b34fb");
+  await m.connect({ all: true });
+  for (const u of fake.bluetooth.lastOpts.optionalServices) assert.match(u, long);
+});

@@ -31,6 +31,8 @@
   // ---------------------------------------------------------------
   // 番号(Bluetooth の決まった番号)
   // ---------------------------------------------------------------
+  // Bluefy(iPhone)は短い数字(0x1826)で頼むと一覧を出さずに「2」で断る。正式な長い書き方にする
+  const full = (n) => `0000${n.toString(16).padStart(4, "0")}-0000-1000-8000-00805f9b34fb`;
   const UUID = {
     FTMS: 0x1826,          // フィットネス機器
     HRS: 0x180d,           // 心拍
@@ -44,6 +46,7 @@
     STATUS: 0x2ada,        // マシンの状態の知らせ
     HR: 0x2a37,            // 心拍の数値
   };
+  for (const k of Object.keys(UUID)) UUID[k] = full(UUID[k]);
   const SERVICE_NAMES = { 0x1826: "FTMS(フィットネス機器)", 0x180d: "心拍", 0x180a: "機器の情報", 0x180f: "電池" };
 
   // 説明書の値(PARAGON X 取扱説明書 製品仕様)
@@ -305,7 +308,7 @@
       try {
         const dis = await gatt.getPrimaryService(UUID.DIS);
         const dec = new TextDecoder();
-        for (const [uuid, key, label] of [[0x2a29, "maker", "作った所"], [0x2a24, "model", "型番"], [0x2a26, "firmware", "ファーム"], [0x2a27, "hardware", "基板"]]) {
+        for (const [uuid, key, label] of [[full(0x2a29), "maker", "作った所"], [full(0x2a24), "model", "型番"], [full(0x2a26), "firmware", "ファーム"], [full(0x2a27), "hardware", "基板"]]) {
           try { this.deviceInfo[key] = dec.decode(await (await dis.getCharacteristic(uuid)).readValue()).trim(); }
           catch (e) { /* その項目は無い */ }
         }
@@ -405,7 +408,7 @@
   }
 
   return {
-    VERSION: "1.1.0",
+    VERSION: "1.2.0",
     UUID, MANUAL, OP, OP_NAMES, RESULT_NAMES, SERVICE_NAMES,
     parseFeature, parseRange, parseTreadmillData, parseControlResponse, parseHeartRate,
     encode, narrower, Machine, HeartMonitor,

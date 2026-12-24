@@ -699,6 +699,7 @@ function drawHold() {
 // 失敗の中身を必ず文字にする(Bluefyは message の無い物を投げることがある)
 function errText(e) {
   if (e == null) return "(中身なし)";
+  if (e === 2 || e === "2") return "2(Bluefyが断った: 一覧を閉じた・Bluetoothがオフ、など)";
   if (typeof e === "string") return e;
   const parts = [e.name, e.message, e.code != null ? "code " + e.code : ""].filter(Boolean);
   if (parts.length) return parts.join(" / ");

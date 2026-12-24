@@ -10,6 +10,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
+<script src="paragon-ftms.js"></script>
 <title>ランメニュー PARAGON X</title>
 <style>
   :root {
@@ -586,22 +587,48 @@ function setLimit(d) {
 // Bluetooth(FTMS: フィットネス機器の標準規格)
 //   0x1826 サービス / 0x2ACC できる事 / 0x2ACD 走行中の数値 / 0x2AD9 指示の口
 // ============================================================
-const FTMS = 0x1826, HRS = 0x180d;
-const ble = { dev:null, cp:null, canSpeed:false, canIncl:false, data:{}, ready:false };
-
+// マシンと話す所は部品(paragon-ftms.js)に切り出した。ここは画面とのつなぎだけ。
 function blog(s) {
   const t = new Date().toLocaleTimeString("ja-JP");
   const el = $("bleLog"); el.textContent = `${t} ${s}\n` + el.textContent;
 }
+const machine = new ParagonFTMS.Machine({
+  log: blog,
+  onData: () => { if (run && !run.done) drawGauges(); },
+  onResponse: (r) => {
+    // 断られたら隠さず走る画面に出す(「動いているはず」と思わせない)
+    if (!r.ok && run && !run.done) {
+      $("modeText").innerHTML = `<span style="color:var(--warn)">マシンが「${r.opName}」の指示を断りました(${r.result})。マシンのボタンで合わせてください。</span>`;
+      speak(`マシンが${r.opName}の指示を受け付けませんでした`);
+    }
+  },
+  onDisconnect: () => {
+    setPill();
+    if (run && !run.done) speak("マシンとのつながりが切れました。マシンのボタンで操作してください");
+  },
+});
+// ほかの所が読む名前はそのまま(中身は部品)
+const ble = {
+  get ready() { return machine.connected; },
+  get canSpeed() { return machine.canSpeed; },
+  get canIncl() { return machine.canIncl; },
+  get data() { return machine.data; },
+};
+const cmd = {
+  take:  () => machine.requestControl(),
+  start: () => machine.start(),
+  stop:  () => machine.stop(),
+  pause: () => machine.pause(),
+  speed: (kmh) => machine.setSpeed(kmh),
+  incl:  (pct) => machine.setIncline(pct),
+};
+function controlling() { return machine.canControl; }
+
 function setPill() {
   const p = $("connPill");
   if (ble.ready) { p.textContent = ble.canSpeed ? "接続・操作OK" : "接続・見るだけ"; p.classList.add("ok"); }
   else { p.textContent = "未接続"; p.classList.remove("ok"); }
 }
-
-// 読みに行ってよいサービス(Web Bluetooth は、ここに書いた物しか中を見せない)
-const DIS = 0x180a, BATT = 0x180f;
-const SERVICE_NAMES = { 0x1826:"FTMS(フィットネス機器)", 0x180d:"心拍", 0x180a:"機器の情報", 0x180f:"電池" };
 
 async function connect(all) {
   if (!navigator.bluetooth) {
@@ -609,87 +636,21 @@ async function connect(all) {
     return;
   }
   try {
-    blog(all ? "近くの全部の機器から選びます…" : "マシンを探しています…");
-    // 説明書の接続画面の絵には「TH33x」らしき名前が写っていた。Paragon で出ない時に備えて TH も入れる
-    const opts = all
-      ? { acceptAllDevices:true, optionalServices:[FTMS, HRS, DIS, BATT] }
-      : { filters:[{ services:[FTMS] }, { namePrefix:"Paragon" }, { namePrefix:"PARAGON" }, { namePrefix:"TH" }],
-          optionalServices:[FTMS, HRS, DIS, BATT] };
-    const dev = await navigator.bluetooth.requestDevice(opts);
-    ble.dev = dev;
-    dev.addEventListener("gattserverdisconnected", onDisconnected);
-    blog(`見つけた: ${dev.name || "(名前なし)"}`);
-    const gatt = await dev.gatt.connect();
-    blog("つながった。中身を読みます");
-    await readDeviceInfo(gatt);
-    let svc;
-    try { svc = await gatt.getPrimaryService(FTMS); }
-    catch (e) {
-      const list = await gatt.getPrimaryServices().catch(() => []);
-      const names = list.map(s => SERVICE_NAMES[parseInt(s.uuid.slice(4, 8), 16)] || s.uuid).join("・") || "なし";
-      blog(`FTMSが無い。見えたサービス: ${names}`);
-      throw new Error("この機器はFTMS(フィットネス機器の標準の話し方)を持っていません。選んだ機器が違うか、マシンが独自の話し方をしています");
-    }
-
-    // できる事を読む
-    try {
-      const f = await (await svc.getCharacteristic(0x2acc)).readValue();
-      const target = f.getUint32(4, true);
-      ble.canSpeed = !!(target & 1);
-      ble.canIncl = !!(target & 2);
-      blog(`できる事: 速度の指示=${ble.canSpeed ? "可" : "不可"} 傾斜の指示=${ble.canIncl ? "可" : "不可"} (生値 ${target.toString(2)})`);
-    } catch (e) { blog("できる事の一覧が読めない: " + e.message); }
-
-    // 走行中の数値
-    try {
-      const td = await svc.getCharacteristic(0x2acd);
-      td.addEventListener("characteristicvaluechanged", e => parseTreadmill(e.target.value));
-      await td.startNotifications();
-      blog("走行中の数値を受け取り始めた");
-    } catch (e) { blog("走行中の数値が受け取れない: " + e.message); }
-
-    // 指示の口
-    try {
-      ble.cp = await svc.getCharacteristic(0x2ad9);
-      ble.cp.addEventListener("characteristicvaluechanged", e => {
-        const v = e.target.value;
-        const code = v.getUint8(2);
-        const res = { 1:"成功", 2:"未対応", 3:"値が不正", 4:"失敗", 5:"操作権なし" }[code] || code;
-        const op = { 0:"操作権", 2:"速度", 3:"傾斜", 7:"開始", 8:"停止/一時停止" }[v.getUint8(1)] || "0x" + v.getUint8(1).toString(16);
-        blog(`マシンの返事: ${op} → ${res}`);
-        // 断られたら隠さず走る画面に出す(「動いているはず」と思わせない)
-        if (code !== 1 && run && !run.done) {
-          $("modeText").innerHTML = `<span style="color:var(--warn)">マシンが「${op}」の指示を断りました(${res})。マシンのボタンで合わせてください。</span>`;
-          speak(`マシンが${op}の指示を受け付けませんでした`);
-        }
-      });
-      await ble.cp.startNotifications();
-    } catch (e) { ble.cp = null; ble.canSpeed = ble.canIncl = false; blog("指示の口が無い: " + e.message); }
-
-    ble.ready = true; setPill();
-    $("capText").innerHTML = ble.canSpeed
-      ? `<b style="color:#7ee2a8">つながりました。速度${ble.canIncl ? "と傾斜" : ""}をアプリから変えられます。</b>`
+    const info = await machine.connect({ all });
+    setPill();
+    $("capText").innerHTML = info.canControl
+      ? `<b style="color:#7ee2a8">つながりました。速度${info.canIncl ? "と傾斜" : ""}をアプリから変えられます。</b>`
       : `<b style="color:var(--warn)">つながりましたが、このマシンは外からの速度の指示を受け付けません。時計と声で知らせる形で走ります(速度・傾斜はマシンのボタンで)。</b>`;
   } catch (e) {
     blog("つなげなかった: " + e.message);
     $("capText").textContent = "つなげませんでした: " + e.message;
+    setPill();
   }
-}
-async function readDeviceInfo(gatt) {
-  try {
-    const dis = await gatt.getPrimaryService(DIS);
-    const dec = new TextDecoder();
-    const parts = [];
-    for (const [uuid, label] of [[0x2a29, "作った所"], [0x2a24, "型番"], [0x2a26, "ファーム"], [0x2a27, "基板"]]) {
-      try { parts.push(`${label}=${dec.decode(await (await dis.getCharacteristic(uuid)).readValue()).trim()}`); } catch (e) {}
-    }
-    if (parts.length) blog("機器の情報: " + parts.join(" "));
-  } catch (e) { blog("機器の情報は読めない(無くても困らない)"); }
 }
 
 async function copyLog() {
   const text = "【ランメニューのつなぎの記録】\n" + $("bleLog").textContent.split("\n").reverse().join("\n")
-    + `\n(アプリ ${location.href.split("#")[0]} / ${navigator.userAgent})`;
+    + `\n(アプリ ${location.href.split("#")[0]} / 部品 ${ParagonFTMS.VERSION} / ${navigator.userAgent})`;
   try { await navigator.clipboard.writeText(text); alert("コピーしました。Claudeに貼ってください。"); }
   catch (e) {
     const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta);
@@ -699,52 +660,7 @@ async function copyLog() {
   }
 }
 
-function disconnect() { if (ble.dev && ble.dev.gatt.connected) ble.dev.gatt.disconnect(); }
-function onDisconnected() {
-  ble.ready = false; ble.cp = null; setPill(); blog("切れました");
-  if (run && !run.done) speak("マシンとのつながりが切れました。マシンのボタンで操作してください");
-}
-
-function parseTreadmill(v) {
-  // FTMS Treadmill Data の並び(旗で有無が決まる)
-  let o = 0; const flags = v.getUint16(o, true); o += 2;
-  const d = ble.data;
-  if (!(flags & 1)) { d.speed = v.getUint16(o, true) / 100; o += 2; }   // 0ビット目は「無い時に載る」
-  if (flags & 2) o += 2;                                                  // 平均速度
-  if (flags & 4) { d.dist = (v.getUint8(o) | v.getUint8(o + 1) << 8 | v.getUint8(o + 2) << 16) / 1000; o += 3; }
-  if (flags & 8) { d.incl = v.getInt16(o, true) / 10; o += 4; }           // 傾斜+角度
-  if (flags & 16) o += 4;                                                 // 標高
-  if (flags & 32) o += 1;
-  if (flags & 64) o += 1;
-  if (flags & 128) { d.kcal = v.getUint16(o, true); o += 5; }
-  if (flags & 256) { d.hr = v.getUint8(o); o += 1; }
-  if (flags & 512) o += 1;
-  if (flags & 1024) { d.elapsed = v.getUint16(o, true); o += 2; }
-  if (run && !run.done) drawGauges();
-}
-
-// Bluetoothの書き込みは重なると失敗する(「次の段へ」の連打など)。1つずつ順番に送る
-let cpQueue = Promise.resolve();
-function cpWrite(bytes, what) {
-  const job = cpQueue.then(async () => {
-    if (!ble.cp) return false;
-    try {
-      await ble.cp.writeValueWithResponse(new Uint8Array(bytes));
-      return true;
-    } catch (e) { blog(`${what} を送れなかった: ${e.message}`); return false; }
-  });
-  cpQueue = job.catch(() => false);
-  return job;
-}
-const cmd = {
-  take:  () => cpWrite([0x00], "操作権の取得"),
-  start: () => cpWrite([0x07], "開始"),
-  stop:  () => cpWrite([0x08, 0x01], "停止"),
-  pause: () => cpWrite([0x08, 0x02], "一時停止"),
-  speed: (kmh) => { const v = Math.round(kmh * 100); return cpWrite([0x02, v & 255, v >> 8], `速度${kmh}`); },
-  incl:  (pct) => { const v = Math.round(pct * 10) & 0xffff; return cpWrite([0x03, v & 255, v >> 8], `傾斜${pct}`); },
-};
-function controlling() { return ble.ready && ble.canSpeed && !!ble.cp; }
+function disconnect() { machine.disconnect(); }
 
 // ============================================================
 // 走る(試し走り=マシン無しでも、時計と声だけで動く)
@@ -1154,40 +1070,34 @@ function updateNowPlaying() {
 //   胸や腕の心拍計を使う。どちらも同じ規格なので、ここは1つで済む。
 //   マシンが心拍を送ってくる時(マシンにも心拍計をつないだ時)はそれも使う。
 // ============================================================
-const hrm = { dev:null, bpm:null, at:0 };
+const heart = new ParagonFTMS.HeartMonitor({
+  log: blog,
+  onBpm: (bpm, name) => {
+    $("hrText").textContent = `心拍: ${bpm} 拍/分(${name || "名前なし"})`;
+    if (run && !run.done) drawGauges();
+  },
+  onDisconnect: () => {
+    $("hrText").textContent = "心拍: 切れました";
+    if (run && !run.done) speak("心拍の機器とのつながりが切れました");
+  },
+});
 function currentHR() {
-  if (hrm.bpm && Date.now() - hrm.at < 10000) return hrm.bpm;           // 10秒来なければ古いとみなす
+  const bpm = heart.current();                                          // 10秒来なければ古いとみなす
+  if (bpm) return bpm;
   if (ble.ready && ble.data.hr) return ble.data.hr;
   return null;
 }
 async function connectHR() {
   if (!navigator.bluetooth) { alert("このブラウザはBluetoothが使えません。Bluefyで開いてください。"); return; }
   try {
-    blog("心拍を流している機器を探しています…");
-    const dev = await navigator.bluetooth.requestDevice({ filters:[{ services:[HRS] }] });
-    hrm.dev = dev;
-    dev.addEventListener("gattserverdisconnected", () => {
-      blog("心拍の機器が切れました"); $("hrText").textContent = "心拍: 切れました";
-      if (run && !run.done) speak("心拍の機器とのつながりが切れました");
-    });
-    const gatt = await dev.gatt.connect();
-    const ch = await (await gatt.getPrimaryService(HRS)).getCharacteristic(0x2a37);
-    ch.addEventListener("characteristicvaluechanged", e => {
-      const v = e.target.value, f = v.getUint8(0);
-      hrm.bpm = (f & 1) ? v.getUint16(1, true) : v.getUint8(1);
-      hrm.at = Date.now();
-      $("hrText").textContent = `心拍: ${hrm.bpm} 拍/分(${dev.name || "名前なし"})`;
-      if (run && !run.done) drawGauges();
-    });
-    await ch.startNotifications();
-    blog(`心拍とつながった: ${dev.name || "(名前なし)"}`);
-    $("hrText").textContent = `つながりました(${dev.name || "名前なし"})。数字が来るのを待っています…`;
+    const info = await heart.connect();
+    $("hrText").textContent = `つながりました(${info.name || "名前なし"})。数字が来るのを待っています…`;
   } catch (e) {
     blog("心拍とつなげなかった: " + e.message);
     $("hrText").textContent = "つなげませんでした: " + e.message;
   }
 }
-function disconnectHR() { if (hrm.dev && hrm.dev.gatt.connected) hrm.dev.gatt.disconnect(); }
+function disconnectHR() { heart.disconnect(); }
 
 function setHrLimit(d) {
   db.hrLimit = clamp((db.hrLimit || 0) + d, 0, 200);

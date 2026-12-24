@@ -20,3 +20,22 @@ iPhone では Safari が Bluetooth を使えないため、**Bluefy** アプリ�
 - **iPhone / iPad(マシンを自動で動かす)**: Bluefy でこのページを開き、Bluefy のブックマークに入れておく。
 - **iPhone / iPad(メニュー作り・時計と声の案内だけ)**: Safari で開き、共有 →「ホーム画面に追加」。アイコンから開ける。
 - 一度開けば、電波が無くても開ける(端末に部品を置いておく)。
+
+## ランニングマシン操作の部品(paragon-ftms.js)
+
+マシンと話す所(見つける・つなぐ・走行中の数値を読む・速度/傾斜/開始/停止を送る・返事を読む・心拍計)だけを、画面から切り離した部品。
+ランメニューはこれを使っている。後で時計アプリやムニンへ移す時の手本にする。
+
+- ブラウザ: `<script src="paragon-ftms.js">` → `window.ParagonFTMS`
+- Node.js: `require("./paragon-ftms.js")`
+- 試験(マシン無しで動く): `node --test test_paragon_ftms.js`
+
+守っている事: 指示は1つずつ順番に送る / 範囲の外(説明書とマシンが言う範囲の狭い方)は送らず false を返す / 断られたら `onResponse` に `ok:false` で知らせる / 切れた後は送らない。
+
+```js
+const m = new ParagonFTMS.Machine({ log, onData, onResponse, onDisconnect });
+const info = await m.connect();            // { name, canSpeed, canIncl, canControl, speedRange, inclRange, deviceInfo }
+await m.requestControl(); await m.start();
+await m.setSpeed(8); await m.setIncline(5);
+await m.stop();
+```

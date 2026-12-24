@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-title" content="ランBluefy">
+<meta name="theme-color" content="#111418">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Bluefyで開く</title>
+<style>
+  body { margin:0; background:#111418; color:#eef1f4; font-family:-apple-system,"Hiragino Sans",sans-serif; font-size:17px; }
+  .wrap { max-width:560px; margin:0 auto; padding:calc(16px + env(safe-area-inset-top)) 16px 40px; }
+  h1 { font-size:21px; }
+  p, li { color:#9aa5b1; line-height:1.7; font-size:15px; }
+  a.btn { display:block; background:#262d36; border:1px solid #2c333d; border-radius:12px; padding:14px; margin:10px 0;
+    color:#eef1f4; text-decoration:none; font-weight:700; }
+  a.btn small { display:block; font-weight:400; color:#9aa5b1; font-size:12px; word-break:break-all; margin-top:4px; }
+  a.main { background:#4c9aff; border-color:#4c9aff; color:#fff; }
+  .ok { color:#7ee2a8; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>ランメニューをBluefyで開く</h1>
+  <div id="direct"></div>
+  <div id="test">
+    <p>Bluefyを外から開く書き方は、公式の説明に載っていません。下の候補を<b>上から1つずつ</b>押して、<b>Bluefyが開いてランメニューが出た番号</b>を Claude に教えてください。
+    「開けません」と出たり何も起きない物は外れです。</p>
+    <div id="cands"></div>
+    <p>どれも開かない時は、今まで通り Bluefy を開き、ブックマークからランメニューを開いてください(Bluefyは前に開いたページを覚えていることが多いので、Bluefyを開くだけで出ることもあります)。</p>
+  </div>
+</div>
+<script>
+"use strict";
+const APP = "https://ovanhimlen-creator.github.io/paragonx-runmenu/";
+const enc = encodeURIComponent(APP);
+const noScheme = APP.replace(/^https:\/\//, "");
+// 候補(どれもBluefyの公式の書き方として確かめた物ではない)
+const CANDS = [
+  `bluefy://open?url=${enc}`,
+  `bluefy://${noScheme}`,
+  `bluefy://${APP}`,
+  `bluefy://?url=${enc}`,
+  `bluefys://${noScheme}`,
+];
+// 効いた番号が分かったら、ここに入れる(例: const WORKS = 1;)。入ると、このページは開いた瞬間にBluefyへ飛ぶ
+const WORKS = 0;
+
+if (WORKS) {
+  document.getElementById("test").style.display = "none";
+  const url = CANDS[WORKS - 1];
+  document.getElementById("direct").innerHTML =
+    `<p class="ok">Bluefyを開いています…</p><a class="btn main" href="${url}">開かない時はここを押す</a>
+     <p>このページを Safari の 共有 →「ホーム画面に追加」で置くと、アイコン1つでBluefyのランメニューが開きます。</p>`;
+  location.href = url;
+} else {
+  document.getElementById("cands").innerHTML = CANDS.map((u, i) =>
+    `<a class="btn" href="${u}">候補${i + 1}<small>${u.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</small></a>`).join("");
+}
+</script>
+</body>
+</html>

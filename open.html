@@ -44,13 +44,13 @@ const CANDS = [
   `bluefys://${noScheme}`,
 ];
 // 効いた番号が分かったら、ここに入れる(例: const WORKS = 1;)。入ると、このページは開いた瞬間にBluefyへ飛ぶ
-const WORKS = 0;
+const WORKS = new URLSearchParams(location.search).has("test") ? 0 : 1;   // 12-25 iPhoneで候補1が効いた。?test で候補の一覧に戻る
 
 if (WORKS) {
   document.getElementById("test").style.display = "none";
   const url = CANDS[WORKS - 1];
   document.getElementById("direct").innerHTML =
-    `<p class="ok">Bluefyを開いています…</p><a class="btn main" href="${url}">開かない時はここを押す</a>
+    `<p class="ok">Bluefyを開いています…</p><a class="btn main" href="${url}">開かない時はここを押す</a><a class="btn" href="?test">それでも開かない時: 候補を選び直す</a>
      <p>このページを Safari の 共有 →「ホーム画面に追加」で置くと、アイコン1つでBluefyのランメニューが開きます。</p>`;
   location.href = url;
 } else {

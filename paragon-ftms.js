@@ -204,6 +204,7 @@
       this.bluetooth = o.bluetooth || null;
       this._reset();
       this._queue = Promise.resolve();
+      this._gen = 0;          // stopNow() のたびに増える。古い番号の「待っている指示」は送らない
     }
     _reset() {
       this.dev = null; this.cp = null; this.connected = false;
@@ -318,7 +319,9 @@
 
     /** 指示を1つずつ順番に送る。送れたら true、送れなかったら false(理由は記録へ)。 */
     _send(build, what) {
+      const gen = this._gen;
       const job = this._queue.then(async () => {
+        if (gen !== this._gen) { this.log(`${what} は取り消した(すぐ停止が先に入った)`); return false; }
         if (!this.cp || !this.connected) { this.log(`${what} を送れない: つながっていない`); return false; }
         let bytes;
         try { bytes = build(); }
@@ -328,6 +331,34 @@
       });
       this._queue = job.catch(() => false);
       return job;
+    }
+    /**
+     * すぐ停止(ベルトの速さを0に)。順番を待たずに割り込み、待っている指示はすべて取り消す。
+     * 止めた直後に「待っていた速度の指示」でまた動き出さないようにするため。
+     * 書き込みが重なって失敗した時は、少し待って何度か送り直す。
+     */
+    async stopNow() {
+      this._gen++;
+      if (!this.cp || !this.connected) { this.log("すぐ停止を送れない: つながっていない"); return false; }
+      for (let i = 0; i < 6; i++) {
+        try {
+          await this.cp.writeValueWithResponse(encode.stop());
+          this.log("すぐ停止を送った");
+          return true;
+        } catch (e) {
+          if (i === 5) { this.log(`すぐ停止を送れなかった: ${e.message}`); return false; }
+          await new Promise(r => setTimeout(r, 80));
+        }
+      }
+      return false;
+    }
+    /**
+     * 急いで速度を下げる。待っている指示(速く走る指示など)を取り消してから、この速度を送る。
+     * 送り中の1つが終わり次第すぐ届く。
+     */
+    slowNow(kmh) {
+      this._gen++;
+      return this._send(() => encode.setSpeed(kmh, this.speedRange), `急いで速度${kmh}`);
     }
     requestControl() { return this._send(encode.requestControl, "操作権の取得"); }
     start() { return this._send(encode.start, "開始"); }
@@ -374,7 +405,7 @@
   }
 
   return {
-    VERSION: "1.0.0",
+    VERSION: "1.1.0",
     UUID, MANUAL, OP, OP_NAMES, RESULT_NAMES, SERVICE_NAMES,
     parseFeature, parseRange, parseTreadmillData, parseControlResponse, parseHeartRate,
     encode, narrower, Machine, HeartMonitor,

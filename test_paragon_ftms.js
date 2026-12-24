@@ -227,3 +227,60 @@ test("心拍計: 数字を受け取り、10秒で古いとみなす", async () =
   assert.equal(h.current(), 150);
   assert.equal(h.current(Date.now() + 11000), null);
 });
+
+test("すぐ停止: 待っている指示を取り消し、停止で終わる(止めた後にまた動き出さない)", async () => {
+  const fake = fakeMachine();
+  const log = [];
+  const m = new F.Machine({ bluetooth: fake.bluetooth, log: s => log.push(s) });
+  await m.connect();
+  // 速度の指示を3つ頼んだ直後に、すぐ停止
+  const pending = [m.setSpeed(6), m.setSpeed(8), m.setSpeed(10)];
+  const stopped = await m.stopNow();
+  const results = await Promise.all(pending);
+  await settle();
+  assert.equal(stopped, true);
+  // 1つ目は既に送り始めていたので届くことがある。停止の後に速度が来てはいけない
+  const lastStop = fake.writes.map(a => a.join(",")).lastIndexOf("8,1");
+  assert.ok(lastStop >= 0, "停止が送られていない");
+  assert.ok(!fake.writes.slice(lastStop + 1).some(a => a[0] === 2), "停止の後に速度が送られた: " + JSON.stringify(fake.writes));
+  assert.ok(results.filter(r => r === false).length >= 2, "待っていた指示が取り消されていない");
+  assert.ok(log.some(s => s.includes("取り消した")));
+});
+
+test("すぐ停止: 書き込み中で重なっても、送り直して届く", async () => {
+  const fake = fakeMachine();
+  const m = new F.Machine({ bluetooth: fake.bluetooth });
+  await m.connect();
+  const p = m.setSpeed(8);               // 書き込み中にする
+  const stopped = await m.stopNow();     // 重なって1回失敗 → 送り直す
+  await p;
+  assert.equal(stopped, true);
+  assert.deepEqual(fake.writes.at(-1), [8, 1]);
+});
+
+test("すぐ停止の後も、新しく頼んだ指示はふつうに送れる", async () => {
+  const fake = fakeMachine();
+  const m = new F.Machine({ bluetooth: fake.bluetooth });
+  await m.connect();
+  await m.stopNow();
+  assert.equal(await m.start(), true);
+  assert.equal(await m.setSpeed(4), true);
+  assert.deepEqual(fake.writes, [[8, 1], [7], [2, 144, 1]]);
+});
+
+test("すぐ停止: つながっていない時は false", async () => {
+  const m = new F.Machine({ bluetooth: fakeMachine().bluetooth });
+  assert.equal(await m.stopNow(), false);
+});
+
+test("急いで下げる: 待っている速い指示を取り消し、最後は下げた速度", async () => {
+  const fake = fakeMachine();
+  const m = new F.Machine({ bluetooth: fake.bluetooth });
+  await m.connect();
+  const pending = [m.setSpeed(10), m.setSpeed(12), m.setSpeed(14)];
+  const ok = await m.slowNow(3);
+  await Promise.all(pending);
+  assert.equal(ok, true);
+  assert.deepEqual(fake.writes.at(-1), [2, 44, 1]);
+  assert.ok(!fake.writes.some(a => a.join(",") === "2,120,5"), "14km が送られた");
+});

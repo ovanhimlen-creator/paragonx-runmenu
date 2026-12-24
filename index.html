@@ -99,6 +99,18 @@
     .gauge .v { font-size:42px; }
     #progList { display:grid; grid-template-columns:1fr 1fr; gap:0 12px; }
   }
+  /* 急ぎのボタン: つながっている間、どの画面でも下に大きく出る */
+  #quick { position:fixed; left:0; right:0; bottom:calc(58px + env(safe-area-inset-bottom)); z-index:20;
+    background:#0c0f12; border-top:2px solid #e5484d; padding:10px 12px; display:none; }
+  #quick.show { display:block; }
+  #quick .zero { width:100%; font-size:34px; font-weight:900; padding:22px 0; border-radius:16px;
+    background:#e5484d; color:#fff; border:0; letter-spacing:2px; }
+  #quick .slow { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:10px; }
+  #quick .slow button { font-size:28px; font-weight:900; padding:16px 0; border-radius:14px;
+    background:#f5a524; color:#111; border:0; }
+  #quick .hold { margin-top:8px; text-align:center; color:#f5a524; font-size:15px; display:none; }
+  #quick .hold button { margin-left:8px; font-size:15px; padding:6px 12px; }
+  body.quickOn main { padding-bottom:300px; }
 </style>
 </head>
 <body>
@@ -264,6 +276,16 @@
       <button class="small" style="margin-top:8px" onclick="copyLog()">記録をコピー(Claudeに貼る用)</button></div>
   </section>
 </main>
+
+<div id="quick">
+  <button class="zero" onclick="quickZero('ボタン')">■ 速度0(止める)</button>
+  <div class="slow">
+    <button onclick="quickSlow(1,'ボタン')">1km</button>
+    <button onclick="quickSlow(2,'ボタン')">2km</button>
+    <button onclick="quickSlow(3,'ボタン')">3km</button>
+  </div>
+  <div class="hold" id="holdLine">ゆっくり中: <b id="holdKm"></b> km/h(段が変わっても続けます)<button onclick="releaseHold()">メニューの速さに戻す</button></div>
+</div>
 
 <nav>
   <button id="nav-menu" class="on" onclick="showTab('menu')">メニュー</button>
@@ -629,6 +651,49 @@ function setPill() {
   const p = $("connPill");
   if (ble.ready) { p.textContent = ble.canSpeed ? "接続・操作OK" : "接続・見るだけ"; p.classList.add("ok"); }
   else { p.textContent = "未接続"; p.classList.remove("ok"); }
+  const q = ble.ready && ble.canSpeed;
+  $("quick").classList.toggle("show", q);
+  document.body.classList.toggle("quickOn", q);
+}
+
+// ---------- 急ぎのボタン ----------
+// 速度0: ほかの指示より先に割り込んで停止を送り、待っていた指示は取り消す
+async function quickZero(how) {
+  const ok = await machine.stopNow();
+  if (running() && !run.pausedAt) {          // メニューは一時停止の扱い(「再開」で続きから)
+    run.pausedAt = Date.now();
+    $("pauseBtn").textContent = "再開";
+    updateNowPlaying();
+  }
+  noteCtl(`${how}: 速度0(すぐ停止)${ok ? "" : " — 送れませんでした"}`);
+  speak(ok ? "止めます" : "止める指示を送れませんでした。マシンのストップを押してください");
+  if (typeof navigator.vibrate === "function") navigator.vibrate(200);
+}
+// 急いで下げる: 待っていた速い指示を取り消して、この速度へ。段が変わってもこの速さを続ける
+async function quickSlow(kmh, how) {
+  if (running()) {
+    run.hold = kmh;
+    run.over.speed = kmh;
+    if (run.pausedAt) { noteCtl(`${how}: ゆっくり ${kmh} km/h(再開した時にこの速さ)`); speak(`再開したら${kmh}キロにします`); drawHold(); return; }
+  }
+  const ok = await machine.slowNow(kmh);
+  noteCtl(`${how}: 急いで ${kmh} km/h${ok ? "" : " — 送れませんでした"}`);
+  speak(ok ? `${kmh}キロに下げます` : "速度を送れませんでした。マシンのボタンで下げてください");
+  drawHold();
+  if (running()) drawRun();
+}
+function releaseHold() {
+  if (!running() || run.hold == null) return;
+  run.hold = null; run.over.speed = null;
+  noteCtl("ボタン: ゆっくりを解除(メニューの速さへ)");
+  speak(`メニューの速さ、${curSpeed()}キロに戻します`);
+  if (run.ctl && !run.pausedAt) cmd.speed(curSpeed());
+  drawHold(); drawRun();
+}
+function drawHold() {
+  const on = running() && run.hold != null;
+  $("holdLine").style.display = on ? "block" : "none";
+  if (on) $("holdKm").textContent = run.hold;
 }
 
 async function connect(all) {
@@ -718,9 +783,9 @@ async function startRun(id) {
 async function enterStep(i) {
   run.i = i; run.stepStart = Date.now(); run.pausedTotal = 0; run.warned = false; run.over = {};
   const s = run.prog.steps[i];
-  speak(`${i + 1}段目、${sayStep(s)}`);
+  speak(`${i + 1}段目、${sayStep(s)}` + (run.hold != null ? `。いまはゆっくり中なので${run.hold}キロのままです` : ""));
   if (run.ctl) {
-    await cmd.speed(stepSpeed(s));
+    await cmd.speed(curSpeed());
     if (ble.canIncl) await cmd.incl(s.incl);
   }
   drawRun();
@@ -752,6 +817,7 @@ function onTick() {
 }
 
 function drawRun() {
+  drawHold();
   const p = run.prog, s = p.steps[run.i];
   const el = stepElapsed(), dur = s.min * 60;
   $("rStepNo").textContent = `${run.i + 1} / ${p.steps.length} 段目`;
@@ -840,7 +906,7 @@ async function finishRun(stopped) {
 // ============================================================
 const SPEED_MIN = 0.8, SPEED_STEP = 0.5, INCL_STEP = 1;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-function curSpeed() { return run && run.over.speed != null ? run.over.speed : stepSpeed(run.prog.steps[run.i]); }
+function curSpeed() { return run && run.hold != null ? run.hold : run && run.over.speed != null ? run.over.speed : stepSpeed(run.prog.steps[run.i]); }
 function curIncl()  { return run && run.over.incl  != null ? run.over.incl  : run.prog.steps[run.i].incl; }
 function running()  { return run && !run.done; }
 function curNextSpeed(n) { return stepSpeed(n).toFixed(1); }
@@ -910,6 +976,8 @@ function parseVoiceCmd(raw) {
   const up = /上げ|あげ|アップ|速く|はやく|早く|高く|きつく/.test(t);
   const down = /下げ|さげ|ダウン|遅く|おそく|落と|低く|ゆるく/.test(t);
   if (/終わり|終了|おしまい/.test(t)) return { op:"finish" };
+  if (/ゼロ|ぜろ/.test(t) || /^0$/.test(t) || (/速度|スピード|そくど/.test(t) && n === 0 && !up && !down)) return { op:"zero" };
+  if (/ゆっくり|緊急|急いで/.test(t)) return { op:"slow", v: n != null && n >= 1 && n <= 3 ? n : 3 };
   if (/いまどう|今どう|今何|いまなん|状況|今の速|今のスピード/.test(t)) return { op:"status" };
   if (/速度|スピード|そくど/.test(t)) {
     if (up)   return { op:"speedBy", v: n != null && n <= 5 ? n : SPEED_STEP };
@@ -986,6 +1054,8 @@ function onHeard(text) {
 }
 
 function doCmd(c, how) {
+  if (c.op === "zero") return quickZero(how);          // 急ぎの2つは走っていなくても効く
+  if (c.op === "slow") return quickSlow(c.v, how);
   if (!running()) { if (c.op === "status") sayStatus(); else speak("いまは走っていません"); return; }
   switch (c.op) {
     case "speed":   return setSpeedNow(c.v, how);

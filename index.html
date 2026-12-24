@@ -194,6 +194,14 @@ if (!window.ParagonFTMS || ParagonFTMS.VERSION !== NEED_FTMS) {
         <a href="open.html" style="display:block;margin-top:10px;color:var(--accent)">→ Bluefyで直接開く(試し)</a>
       </div>
       <div class="card">
+        <div style="font-weight:700;margin-bottom:6px">声で操作</div>
+        <div class="muted">「速度4にして」「傾斜上げて」「ゼロ」「ゆっくり」のように言うと動きます。メニューで走っていない時も効きます。</div>
+        <div class="row" style="margin-top:10px">
+          <button class="grow voiceToggle" onclick="toggleVoice()">🎤 声で操作: 切</button>
+          <button class="small wakeToggle" onclick="toggleWake()">合図「マシン」: 要らない</button>
+        </div>
+      </div>
+      <div class="card">
         <div style="font-weight:700;margin-bottom:6px">マシンとつなぐ</div>
         <div class="muted">マシンの電源を入れ、コンソールの［Bluetoothボタン］を長押しして「dISC」(アイコン点滅)にしてから押してください。fitDisplayや心拍計とつながっていたら先に切ります。</div>
         <div class="row" style="margin-top:10px">
@@ -263,7 +271,7 @@ if (!window.ParagonFTMS || ParagonFTMS.VERSION !== NEED_FTMS) {
       <div class="card">
         <div style="font-weight:700;margin-bottom:6px">走りながら変える</div>
         <div class="row">
-          <button id="voiceBtn" class="grow" onclick="toggleVoice()">🎤 声で操作: 切</button>
+          <button id="voiceBtn" class="grow voiceToggle" onclick="toggleVoice()">🎤 声で操作: 切</button>
           <button id="watchBtn" class="grow" onclick="toggleWatch()">⌚ 時計のボタン: 切</button>
         </div>
         <div class="row" style="margin-top:8px">
@@ -686,6 +694,7 @@ function setPill() {
 // 速度0: ほかの指示より先に割り込んで停止を送り、待っていた指示は取り消す
 async function quickZero(how) {
   const ok = await machine.stopNow();
+  manual.speed = 0;                          // 止めたので、次に上げる時は「動かす」から始める
   if (running() && !run.pausedAt) {          // メニューは一時停止の扱い(「再開」で続きから)
     run.pausedAt = Date.now();
     $("pauseBtn").textContent = "再開";
@@ -716,26 +725,37 @@ async function quickStep(kind, dir) {
     return setInclNow(curIncl() + dir * INCL_STEP, "ボタン");
   }
   if (!ble.ready) return;
+  const base = manualBase(kind);
+  if (kind === "speed" && base < SPEED_MIN && dir < 0) { speak("いまは止まっています"); return; }
+  const target = kind === "speed" ? Math.max(base, SPEED_MIN - SPEED_STEP) + dir * SPEED_STEP : base + dir * INCL_STEP;
+  return manualSet(kind, target);
+}
+function manualBase(kind) {
+  if (kind === "speed") return ble.data.speed != null ? ble.data.speed : (manual.speed || 0);
+  return ble.data.incl != null ? ble.data.incl : (manual.incl || 0);
+}
+// メニューを使わずにつないだだけの時に、速度・傾斜を直接変える(ボタンと声の両方から)
+async function manualSet(kind, target) {
+  if (!ble.ready) return;
   if (kind === "speed") {
-    const base = ble.data.speed != null ? ble.data.speed : (manual.speed || 0);
-    if (base < SPEED_MIN && dir < 0) { speak("いまは止まっています"); return; }
-    if (base < SPEED_MIN) {                                   // 止まっている所から上げる時は、先に動かす
-      speak("3つ数えて動きます。ゆっくり始めます");
+    const want = Math.round(target * 10) / 10;
+    if (want <= 0) return quickZero("ボタン");
+    if (manualBase("speed") < SPEED_MIN) {                      // 止まっている所から上げる時は、先に動かす
+      speak("3つ数えて動きます");
       await machine.requestControl(); await machine.start();
       await new Promise(r => setTimeout(r, 3500));
     }
-    const v = Math.round(clamp(Math.max(base, SPEED_MIN - SPEED_STEP) + dir * SPEED_STEP, SPEED_MIN, db.limit) * 10) / 10;
+    const v = Math.round(clamp(want, SPEED_MIN, db.limit) * 10) / 10;
     const ok = await machine.setSpeed(v);
     if (ok) manual.speed = v;
-    noteCtl(`ボタン: 速度 ${v} km/h${ok ? "" : " — 送れませんでした"}`);
-    speak(ok ? `速度${v}` : "速度を送れませんでした");
+    noteCtl(`速度 ${v} km/h${ok ? "" : " — 送れませんでした"}`);
+    speak(ok ? `速度${v}` + (want > db.limit ? `、上限の${db.limit}です` : "") : "速度を送れませんでした");
   } else {
     if (!ble.canIncl) { speak("このマシンは傾斜をアプリから変えられません。マシンのボタンで変えてください"); return; }
-    const base = ble.data.incl != null ? ble.data.incl : (manual.incl || 0);
-    const v = Math.round(clamp(base + dir * INCL_STEP, 0, INCL_MAX));
+    const v = Math.round(clamp(target, 0, INCL_MAX));
     const ok = await machine.setIncline(v);
     if (ok) manual.incl = v;
-    noteCtl(`ボタン: 傾斜 ${v}${ok ? "" : " — 送れませんでした"}`);
+    noteCtl(`傾斜 ${v}${ok ? "" : " — 送れませんでした"}`);
     speak(ok ? `傾斜${v}` : "傾斜を送れませんでした");
   }
 }
@@ -1065,6 +1085,11 @@ function parseVoiceCmd(raw) {
     if (n != null) return { op:"incl", v:n };
     return null;
   }
+  if (n != null && /キロ|km/.test(t)) {                    // 「4キロにして」「6キロ」
+    if (up) return { op:"speedBy", v: n <= 5 ? n : SPEED_STEP };
+    if (down) return { op:"speedBy", v: -(n <= 5 ? n : SPEED_STEP) };
+    return { op:"speed", v:n };
+  }
   if (/次の段|次に進|次へ|スキップ/.test(t)) return { op:"next" };
   if (/再開|スタート|動かして|続けて/.test(t)) return { op:"resume" };
   if (/止め|とめ|止ま|ストップ|停止|待って/.test(t)) return { op:"pause" };
@@ -1074,7 +1099,14 @@ function parseVoiceCmd(raw) {
 const WAKE = /マシー?ン|ましー?ん|machine/;
 const voice = { rec:null, on:false, said:"", saidAt:0, ttsEnd:0 };
 function voiceSupported() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); }
-function setVoiceUI() { $("voiceBtn").textContent = `🎤 声で操作: ${voice.on ? "入" : "切"}`; $("voiceBtn").classList.toggle("primary", voice.on); }
+function setVoiceUI() {
+  document.querySelectorAll(".voiceToggle").forEach(b => { b.textContent = `🎤 声で操作: ${voice.on ? "入" : "切"}`; b.classList.toggle("primary", voice.on); });
+  document.querySelectorAll(".wakeToggle").forEach(b => { b.textContent = `合図「マシン」: ${db.needWake ? "要る" : "要らない"}`; });
+}
+function toggleWake() {
+  db.needWake = !db.needWake; save(); setVoiceUI();
+  noteCtl(db.needWake ? "声の指示は頭に「マシン」を付けた時だけ動きます" : "声の指示は「速度4にして」のように、そのまま言えば動きます");
+}
 
 function toggleVoice(auto) {
   if (voice.on && !auto) {
@@ -1107,7 +1139,7 @@ function toggleVoice(auto) {
   rec.onend = () => { if (voice.on && voice.rec === rec) setTimeout(() => { try { rec.start(); } catch (e) {} }, 300); };
   voice.rec = rec; voice.on = true; db.voiceOn = true; save();
   try { rec.start(); } catch (e) { blog("声の聞き取りを始められない: " + e.message); }
-  setVoiceUI(); noteCtl("声で操作を入れました。「マシン、速度8」のように、頭に「マシン」と言ってください");
+  setVoiceUI(); noteCtl(db.needWake ? "声で操作を入れました。「マシン、速度8」のように、頭に「マシン」と言ってください" : "声で操作を入れました。「速度4にして」のように言ってください");
 }
 
 function onHeard(text) {
@@ -1118,10 +1150,17 @@ function onHeard(text) {
   if (echo) { blog(`(読み上げの声として無視) ${text}`); return; }
   // 合図の言葉「マシン」の後ろだけを指示として読む。無ければ何もしない
   //   (時計のClaudeがスピーカーで話す「速度を上げると…」や、ふだんの話し声で動いてしまうのを防ぐ)
+  //   12-25 豊「マシンはいらない」→ ふだんは無しで受ける。誤って動くならスイッチで「要る」に戻せる
   const w = t.match(WAKE);
-  if (!w) { blog(`(「マシン」が無いので無視) ${text}`); return; }
-  const c = parseVoiceCmd(t.slice(w.index + w[0].length));
-  if (!c) { blog(`(「マシン」の後が指示ではない) ${text}`); speak("もう一度どうぞ"); return; }
+  if (!w && db.needWake) { blog(`(「マシン」が無いので無視) ${text}`); return; }
+  const c = parseVoiceCmd(w ? t.slice(w.index + w[0].length) : t);
+  if (!c) {
+    if (w) { blog(`(「マシン」の後が指示ではない) ${text}`); speak("もう一度どうぞ"); }
+    else blog(`(指示ではない) ${text}`);                        // ふだんの話し声。黙って捨てる
+    return;
+  }
+  // 合図なしの時は「終わり」は受けない(話の中の「終わり」で走りが終わらないように)
+  if (!w && c.op === "finish") { blog(`(「終わり」は「マシン、終わり」と言った時だけ) ${text}`); return; }
   blog(`声: 「${text}」→ ${c.op}${c.v != null ? " " + c.v : ""}`);
   doCmd(c, "声");
 }
@@ -1129,7 +1168,13 @@ function onHeard(text) {
 function doCmd(c, how) {
   if (c.op === "zero") return quickZero(how);          // 急ぎの2つは走っていなくても効く
   if (c.op === "slow") return quickSlow(c.v, how);
-  if (!running()) { if (c.op === "status") sayStatus(); else speak("いまは走っていません"); return; }
+  if (!running()) {
+    if (ble.ready && c.op === "speed")   return manualSet("speed", c.v);
+    if (ble.ready && c.op === "speedBy") return manualSet("speed", manualBase("speed") + c.v);
+    if (ble.ready && c.op === "incl")    return manualSet("incl", c.v);
+    if (ble.ready && c.op === "inclBy")  return manualSet("incl", manualBase("incl") + c.v);
+    if (c.op === "status") sayStatus(); else speak("いまは走っていません"); return;
+  }
   switch (c.op) {
     case "speed":   return setSpeedNow(c.v, how);
     case "speedBy": return setSpeedNow(curSpeed() + c.v, how);

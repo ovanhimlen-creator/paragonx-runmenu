@@ -198,7 +198,7 @@ if (!window.ParagonFTMS || ParagonFTMS.VERSION !== NEED_FTMS) {
         <div class="muted">「速度4にして」「傾斜上げて」「ゼロ」「ゆっくり」のように言うと動きます。メニューで走っていない時も効きます。</div>
         <div class="row" style="margin-top:10px">
           <button class="grow voiceToggle" onclick="toggleVoice()">🎤 声で操作: 切</button>
-          <button class="small wakeToggle" onclick="toggleWake()">合図「マシン」: 要らない</button>
+          <button class="small wakeToggle" onclick="toggleWake()">合図「パラゴン」: 要らない</button>
         </div>
       </div>
       <div class="card">
@@ -283,8 +283,7 @@ if (!window.ParagonFTMS || ParagonFTMS.VERSION !== NEED_FTMS) {
         <div id="ctlText" class="muted" style="margin-top:8px"></div>
         <details style="margin-top:6px"><summary class="muted">声の言い方・時計のボタン</summary>
           <div class="muted" style="margin-top:6px;line-height:1.7">
-            声: <b>頭に必ず「マシン」</b>と言います。言わない時は何を聞いても動きません(時計のClaudeの声や話し声で動かないため)。<br>
-            「マシン、速度8」「マシン、速度上げて」「マシン、速度下げて」「マシン、速度1上げて」／「マシン、傾斜5」「マシン、傾斜上げて」「マシン、傾斜下げて」「マシン、傾斜ゼロ」／「マシン、止めて」(一時停止)「マシン、再開」／「マシン、次の段」／「マシン、いまどう？」(今の速さを読み上げ)／「マシン、終わり」(メニューを止める)<br>
+            声: 「速度8」「速度上げて」「傾斜5」「傾斜下げて」「止めて」「再開」「次の段」「いまどう？」「ゼロ」「ゆっくり」のように言います。動画を見ながらの時は、合図「パラゴン」を「要る」にして「パラゴン、速度8」と言うと、動画の声で動きません。「終わり」は「パラゴン、終わり」の時だけ。<br>
             時計(再生中の画面): ⏯ 一時停止・再開 ／ ⏭ 速度＋0.5 ／ ⏮ 速度−0.5<br>
             変えた速さ・傾斜はこの段の間だけ。次の段に入るとメニューの値に戻ります。速度の上限は超えません。
           </div>
@@ -1096,16 +1095,16 @@ function parseVoiceCmd(raw) {
   return null;
 }
 
-const WAKE = /マシー?ン|ましー?ん|machine/;
+const WAKE = /パラゴン|ぱらごん|paragon|パラガン|パラゴーン/;   // 12-25 豊の指示で合図を「マシン」から「パラゴン」へ(動画の音声に出てきにくい)
 const voice = { rec:null, on:false, said:"", saidAt:0, ttsEnd:0 };
 function voiceSupported() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); }
 function setVoiceUI() {
   document.querySelectorAll(".voiceToggle").forEach(b => { b.textContent = `🎤 声で操作: ${voice.on ? "入" : "切"}`; b.classList.toggle("primary", voice.on); });
-  document.querySelectorAll(".wakeToggle").forEach(b => { b.textContent = `合図「マシン」: ${db.needWake ? "要る" : "要らない"}`; });
+  document.querySelectorAll(".wakeToggle").forEach(b => { b.textContent = `合図「パラゴン」: ${db.needWake ? "要る" : "要らない"}`; });
 }
 function toggleWake() {
   db.needWake = !db.needWake; save(); setVoiceUI();
-  noteCtl(db.needWake ? "声の指示は頭に「マシン」を付けた時だけ動きます" : "声の指示は「速度4にして」のように、そのまま言えば動きます");
+  noteCtl(db.needWake ? "声の指示は頭に「パラゴン」を付けた時だけ動きます" : "声の指示は「速度4にして」のように、そのまま言えば動きます");
 }
 
 function toggleVoice(auto) {
@@ -1139,7 +1138,7 @@ function toggleVoice(auto) {
   rec.onend = () => { if (voice.on && voice.rec === rec) setTimeout(() => { try { rec.start(); } catch (e) {} }, 300); };
   voice.rec = rec; voice.on = true; db.voiceOn = true; save();
   try { rec.start(); } catch (e) { blog("声の聞き取りを始められない: " + e.message); }
-  setVoiceUI(); noteCtl(db.needWake ? "声で操作を入れました。「マシン、速度8」のように、頭に「マシン」と言ってください" : "声で操作を入れました。「速度4にして」のように言ってください");
+  setVoiceUI(); noteCtl(db.needWake ? "声で操作を入れました。「パラゴン、速度8」のように、頭に「パラゴン」と言ってください" : "声で操作を入れました。「速度4にして」のように言ってください");
 }
 
 function onHeard(text) {
@@ -1148,19 +1147,19 @@ function onHeard(text) {
   const echo = (speechSynthesis.speaking || Date.now() - voice.ttsEnd < 800)
             || (Date.now() - voice.saidAt < 8000 && t.length >= 2 && said.includes(t));
   if (echo) { blog(`(読み上げの声として無視) ${text}`); return; }
-  // 合図の言葉「マシン」の後ろだけを指示として読む。無ければ何もしない
+  // 合図の言葉「パラゴン」の後ろだけを指示として読む。無ければ何もしない
   //   (時計のClaudeがスピーカーで話す「速度を上げると…」や、ふだんの話し声で動いてしまうのを防ぐ)
   //   12-25 豊「マシンはいらない」→ ふだんは無しで受ける。誤って動くならスイッチで「要る」に戻せる
   const w = t.match(WAKE);
-  if (!w && db.needWake) { blog(`(「マシン」が無いので無視) ${text}`); return; }
+  if (!w && db.needWake) { blog(`(「パラゴン」が無いので無視) ${text}`); return; }
   const c = parseVoiceCmd(w ? t.slice(w.index + w[0].length) : t);
   if (!c) {
-    if (w) { blog(`(「マシン」の後が指示ではない) ${text}`); speak("もう一度どうぞ"); }
+    if (w) { blog(`(「パラゴン」の後が指示ではない) ${text}`); speak("もう一度どうぞ"); }
     else blog(`(指示ではない) ${text}`);                        // ふだんの話し声。黙って捨てる
     return;
   }
   // 合図なしの時は「終わり」は受けない(話の中の「終わり」で走りが終わらないように)
-  if (!w && c.op === "finish") { blog(`(「終わり」は「マシン、終わり」と言った時だけ) ${text}`); return; }
+  if (!w && c.op === "finish") { blog(`(「終わり」は「パラゴン、終わり」と言った時だけ) ${text}`); return; }
   blog(`声: 「${text}」→ ${c.op}${c.v != null ? " " + c.v : ""}`);
   doCmd(c, "声");
 }
@@ -1304,7 +1303,7 @@ function watchHR(now) {
     run.hrOverAt = run.hrOverAt || now;
     if (now - run.hrOverAt > 10000 && now - (run.hrSaidAt || 0) > 60000) {
       run.hrSaidAt = now;
-      speak(`心拍が${bpm}です。上限の${db.hrLimit}を超えています。「マシン、速度下げて」で落とせます`);
+      speak(`心拍が${bpm}です。上限の${db.hrLimit}を超えています。「速度下げて」で落とせます`);
     }
   } else run.hrOverAt = 0;
 }

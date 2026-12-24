@@ -129,7 +129,9 @@ if (!window.ParagonFTMS || ParagonFTMS.VERSION !== NEED_FTMS) {
   #quick .adj .sp { background:#2f6fd6; }
   #quick .adj .ic { background:#3a8a5c; }
   #quick .zero { padding:18px 0; }
-  body.quickOn main { padding-bottom:440px; }
+  #quick .sayBox { width:100%; box-sizing:border-box; font-size:18px; padding:12px; margin-bottom:10px; border-radius:12px;
+    border:2px solid #4c9aff; background:#0e1115; color:#eef1f4; }
+  body.quickOn main { padding-bottom:500px; }
 </style>
 </head>
 <body>
@@ -305,6 +307,8 @@ if (!window.ParagonFTMS || ParagonFTMS.VERSION !== NEED_FTMS) {
 </main>
 
 <div id="quick">
+  <input id="sayBox" class="sayBox" type="text" enterkeyhint="go" autocomplete="off"
+    placeholder="🎤 ここを押して、キーボードのマイクで「速度4」など">
   <button class="zero" onclick="quickZero('ボタン')">■ 速度0(止める)</button>
   <div class="adj">
     <button class="sp" onclick="quickStep('speed',-1)">速度 −</button>
@@ -758,6 +762,26 @@ async function manualSet(kind, target) {
     speak(ok ? `傾斜${v}` : "傾斜を送れませんでした");
   }
 }
+// キーボードの音声入力(Bluefyはアプリが自分で声を聞けないため)。話し終わって少し待ったら実行する
+(function setupSayBox() {
+  const box = document.getElementById("sayBox");
+  if (!box) return;
+  let timer = null;
+  const run = () => {
+    clearTimeout(timer);
+    const text = box.value.trim();
+    if (!text) return;
+    box.value = "";
+    const t = normVoice(text);
+    const w = t.match(WAKE);
+    const c = parseVoiceCmd(w ? t.slice(w.index + w[0].length) : t);   // 自分で入れた言葉なので合図は要らない
+    if (!c) { blog(`(入力: 指示として分からない) ${text}`); speak("分かりませんでした。速度4、のように言ってください"); return; }
+    blog(`入力: 「${text}」→ ${c.op}${c.v != null ? " " + c.v : ""}`);
+    doCmd(c, "音声入力");
+  };
+  box.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(run, 1300); });
+  box.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); run(); } });
+})();
 function releaseHold() {
   if (!running() || run.hold == null) return;
   run.hold = null; run.over.speed = null;
@@ -1131,7 +1155,7 @@ function toggleVoice(auto) {
     if (e.error === "not-allowed" || e.error === "service-not-allowed") {
       voice.on = false; setVoiceUI();
       noteCtl("マイクか声の聞き取りが許可されていません");
-      alert("マイクか声の聞き取りが許可されていません。iPhoneの設定で、このアプリ(Bluefy)のマイクと音声認識を許可してください。");
+      alert("このアプリ(Bluefy)では、声を自分で聞き取ることができませんでした。代わりに、下の青い枠「🎤 ここを押して…」を押し、キーボードのマイクで「速度4」のように話してください。");
     }
   };
   // iPhoneは黙っていると聞き取りが止まる。入のままなら、すぐ聞き直す
